@@ -1088,6 +1088,7 @@ if (typeof window === 'undefined') {
   const pieceMeshes = [];                  // [r][c] -> group
   let animLock = 0, skipFast = false, cineOn = true, soundOn = true, cineActive = false;
   let joinAttempts = 0;
+  net.peerOpen = false;
   const visualQueue = [];
 
   function resetGameState() {
@@ -1391,7 +1392,7 @@ if (typeof window === 'undefined') {
       const p = board[s.r][s.c];
       const myTurn = mode === 'local' || turn === net.myColor;
       if (p && p.c === turn && myTurn) ok = true;
-      if (sel && selMoves.some(m => m.r === s.r && m.c === s.c)) ok = true;
+      if (sel && (selMoves.some(m => m.r === s.r && m.c === s.c) || castleFromRookClick(sel, s))) ok = true;
       if (ok) hoverDisc.position.set(sqX(s.c), .011, sqZ(s.r));
     }
     hoverDisc.visible = ok;
@@ -1411,8 +1412,21 @@ if (typeof window === 'undefined') {
   }
 
   /* ---------- moving ---------- */
+  function castleFromRookClick(from, to) {
+    if (!sel) return null;
+    const p = board[from.r] && board[from.r][from.c];
+    const r0 = p && p.t === 'K' ? (p.c === W ? 7 : 0) : -1;
+    if (r0 < 0 || from.r !== r0 || from.c !== 4 || to.r !== r0) return null;
+    const rq = board[to.r][to.c];
+    if (!rq || rq.t !== 'R' || rq.c !== p.c || rq.m) return null;
+    const want = to.c === 7 ? 'k' : (to.c === 0 ? 'q' : null);
+    if (!want) return null;
+    return selMoves.find(m => m.castle === want) || null;
+  }
+
   function attemptMove(from, to) {
-    const mv = selMoves.find(m => m.r === to.r && m.c === to.c);
+    let mv = selMoves.find(m => m.r === to.r && m.c === to.c);
+    if (!mv) mv = castleFromRookClick(from, to);
     if (!mv) return;
     const p = board[from.r][from.c];
     if (p.t === 'P' && to.r === (p.c === W ? 0 : 7)) {
@@ -1652,6 +1666,7 @@ if (typeof window === 'undefined') {
   }
 
   function beginOnline(myColor) {
+    console.log('ACDBG begin ' + myColor);
     mode = myColor === 'w' ? 'host' : 'join';
     net.myColor = myColor;
     net.connected = true;
@@ -1670,8 +1685,8 @@ if (typeof window === 'undefined') {
     net.conn = c;
     c.on('data', d => {
       if (!d || typeof d !== 'object') return;
-      if (d.t === 'hi') { net.connected = true; c.send({ t: 'go' }); beginOnline(W); return; }
-      if (d.t === 'go') { if (!net.connected) beginOnline(O); return; }
+      if (d.t === 'hi') { console.log('ACDBG host got hi'); net.connected = true; c.send({ t: 'go' }); beginOnline(W); return; }
+      if (d.t === 'go') { console.log('ACDBG guest got go'); if (!net.connected) beginOnline(O); return; }
       if (d.t === 'm') {
         const f = { r: d.f[0], c: d.f[1] }, to = { r: d.to[0], c: d.to[1] };
         const legal = legalMoves(board, f.r, f.c, ep).find(x => x.r === to.r && x.c === to.c);
@@ -1695,13 +1710,16 @@ if (typeof window === 'undefined') {
     if (net.conn) { try { net.conn.close(); } catch (e) { /* ignore */ } net.conn = null; }
   }
 
-  function hostOnline() {
+  function hostOnline(fixedCode) {
     showMenu('host');
     setHostStatus('Contacting game server…');
-    const code = genCode();
+    const code = (fixedCode || genCode()).toUpperCase();
     net.code = code;
     const peer = new Peer('ashcw2-' + code, { config: ICE });
     net.peer = peer;
+    net.peerOpen = false;
+    peer.on('open', () => { net.peerOpen = true; });
+    peer.on('disconnected', () => { if (!net.conn) { try { peer.reconnect(); } catch (e) { /* ignore */ } } });
     peer.on('open', () => {
       $('codeDisplay').textContent = code;
       $('linkBox').textContent = inviteLink(code);
@@ -1709,6 +1727,7 @@ if (typeof window === 'undefined') {
       showWaitCard();
     });
     peer.on('connection', c => {
+      console.log('ACDBG host connection');
       if (net.conn) { try { c.close(); } catch (e) { /* ignore */ } return; }
       wireConn(c);
     });
@@ -1742,6 +1761,9 @@ if (typeof window === 'undefined') {
     if (net.peer) { try { net.peer.destroy(); } catch (e) { /* ignore */ } }
     const peer = new Peer({ config: ICE });
     net.peer = peer;
+    net.peerOpen = false;
+    peer.on('open', () => { net.peerOpen = true; });
+    peer.on('open', () => { net.peerOpen = true; });
     let settled = false;
     function retryOrFail(msg) {
       settled = true;
@@ -1767,6 +1789,7 @@ if (typeof window === 'undefined') {
       c.on('open', () => {
         settled = true;
         clearTimeout(timer);
+        console.log('ACDBG datachannel open');
         wireConn(c);
         c.send({ t: 'hi' });
       });
@@ -2051,9 +2074,23 @@ if (typeof window === 'undefined') {
     $('linkBox').textContent = inviteLink('K7QX2M');
     setHostStatus('Waiting for your opponent… send them the link above.');
   } else if (DEMO) { soundOn = false; demo(); }
-  const joinHash = location.hash.match(/^#join-([A-Za-z0-9]{6})$/i);
+  const joinHash = location.hash.match(/^#join-([A-Za-z0-9]{6})/i);
   if (joinHash && location.hash.indexOf('sold') < 0 && location.hash.indexOf('cap') < 0) {
     showJoinCard(joinHash[1].toUpperCase(), true);
+  }
+  const hostAuto = location.hash.match(/^#hostauto-([A-Za-z0-9]{6})/i);
+  if (hostAuto) hostOnline(hostAuto[1].toUpperCase());
+  if (location.hash.indexOf('dbg') >= 0) {
+    setInterval(() => {
+      const el = $('errOverlay');
+      el.style.display = 'block';
+      el.textContent = 'DBG ' + JSON.stringify({
+        menuHidden: $('menu').classList.contains('hidden'),
+        wait: $('waitCard').style.display,
+        code: net.code, connected: net.connected, mode: net.mode || mode,
+        peerOpen: !!net.peerOpen, chip: $('turnText').textContent
+      });
+    }, 1000);
   }
   loop();
 })();
