@@ -15,6 +15,7 @@ Two-player 3D chess in the Ashley showroom. **Ashley Heritage** (Team Orange) vs
 | Pawn | Wooden dining chair | Upholstered modern dining chair |
 
 ## How to play
+- **Launch:** double-click the **Ashley Chess** desktop shortcut — it opens the game in its own window. (Or browse to **https://rundusj.github.io/ashleychess/**, or double-click `index.html` for offline local play.)
 - **From the website:** open **https://rundusj.github.io/ashleychess/** on any PC — no download needed.
 - **Play on this PC** — pass & play on one computer.
 - **Host an online game** — press "Copy invite link" and send it however you like
