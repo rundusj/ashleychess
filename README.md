@@ -2,9 +2,17 @@
 
 *"Every Move. A Power Move."*
 
-Two-player 3D chess in the Ashley showroom. Team Orange vs Team White —
-furniture-themed armies (recliner King, delivery-truck Knight, distribution-center
-Rook, Design-Master Bishop, Queen of Comfort, and red-shirted Ashley associates as pawns).
+Two-player 3D chess in the Ashley showroom. **Ashley Heritage** (Team Orange) vs
+**Ashley Contemporary** (Team White) — every piece is real Ashley furniture:
+
+| Piece | Ashley Heritage | Ashley Contemporary |
+|---|---|---|
+| King | Traditional wood king bed | Modern upholstered platform bed |
+| Queen | Brown leather sectional | Cream modular sectional |
+| Rook | Rustic oak dresser | Sleek black six-drawer dresser |
+| Bishop | Traditional bronze floor lamp | Modern LED floor lamp |
+| Knight | Brown leather recliner | Contemporary gray power recliner |
+| Pawn | Wooden dining chair | Upholstered modern dining chair |
 
 ## How to play
 - **From the website:** open **https://rundusj.github.io/ashleychess/** on any PC — no download needed.

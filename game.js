@@ -411,9 +411,9 @@ if (typeof window === 'undefined') {
   function fabricTex(size) {
     return canvasTex(size, size, ctx => {
       ctx.fillStyle = '#8d8d8d'; ctx.fillRect(0, 0, size, size);
-      const g = size / 32;
+      const g = size / 64;
       for (let x = 0; x < size; x += g) for (let y = 0; y < size; y += g) {
-        const v = 134 + (((x / g + y / g) % 2) ? 9 : -8) + Math.random() * 12;
+        const v = 134 + (((x / g + y / g) % 2) ? 5 : -5) + Math.random() * 10;
         ctx.fillStyle = 'rgb(' + (v | 0) + ',' + (v | 0) + ',' + (v | 0) + ')';
         ctx.fillRect(x, y, g - 1, g - 1);
       }
@@ -451,6 +451,7 @@ if (typeof window === 'undefined') {
     });
   }
   const marbleLight = marbleTex(256), woodDark = woodTex('#2e2114', '#1f150b', 256);
+  const woodFurn = woodTex('#6b4a2e', '#4e331c', 256);
   const woodRim = woodTex('#150d06', '#0b0703', 256), fabric = fabricTex(256);
   const brushed = metalTex(128), corr = corrTex(256), blobT = blobTex();
   function roundedBoxGeo(w, h, d, r) {
@@ -466,9 +467,10 @@ if (typeof window === 'undefined') {
     geo.center();
     return geo;
   }
-  function roundedBox(w, h, d, r, mat, x, y, z) {
+  function roundedBox(w, h, d, r, mat, x, y, z, rx) {
     const m = new THREE.Mesh(roundedBoxGeo(w, h, d, r), mat);
     m.position.set(x || 0, y || 0, z || 0);
+    if (rx) m.rotation.x = rx;
     m.castShadow = true;
     return m;
   }
@@ -711,26 +713,30 @@ if (typeof window === 'undefined') {
     glowO: glowMat('#ff9d3c', 1.6), glowC: glowMat('#ffe9c4', 1.6), white: std('#f5f0e4', .5, .05)
   };
   function teamMats(team) {
-    return team === O ? {
-      main: new THREE.MeshStandardMaterial({ map: fabric, color: C('#ea580c'), roughness: .62, metalness: .04, emissive: C('#7a2408'), emissiveIntensity: .22 }),
-      main2: new THREE.MeshStandardMaterial({ map: fabric, color: C('#c2410c'), roughness: .6, metalness: .04 }),
-      paint: new THREE.MeshStandardMaterial({ map: brushed, color: C('#ea580c'), roughness: .32, metalness: .55 }),
-      wall: new THREE.MeshStandardMaterial({ map: corr, color: C('#ea580c'), roughness: .55, metalness: .15 }),
-      accent: std('#1f2937', .55, .1),
-      metal: new THREE.MeshStandardMaterial({ map: brushed, color: C('#aab2bc'), roughness: .28, metalness: .88 }),
-      trim: std('#374151', .5, .2),
-      cap: std('#1f2937', .5, .15),
-      glow: SHARED.glowO
-    } : {
-      main: new THREE.MeshStandardMaterial({ map: fabric, color: C('#f2f3f6'), roughness: .66, metalness: .03 }),
-      main2: new THREE.MeshStandardMaterial({ map: fabric, color: C('#e4e7ec'), roughness: .64, metalness: .03 }),
-      paint: new THREE.MeshStandardMaterial({ map: brushed, color: C('#f2f3f6'), roughness: .3, metalness: .5 }),
-      wall: new THREE.MeshStandardMaterial({ map: corr, color: C('#eef0f4'), roughness: .55, metalness: .12 }),
-      accent: std('#5b4230', .5, .08),
-      metal: new THREE.MeshStandardMaterial({ map: brushed, color: C('#d9a441'), roughness: .26, metalness: .9 }),
-      trim: std('#8a6a4a', .5, .15),
-      cap: std('#d9a441', .35, .6),
-      glow: SHARED.glowC
+    return team === O ? {   // ASHLEY HERITAGE — traditional wood, leather, bronze
+      era: O,
+      main: new THREE.MeshStandardMaterial({ map: fabric, color: C('#7a4a28'), roughness: .42, metalness: .04 }),
+      wood: new THREE.MeshStandardMaterial({ map: woodFurn, roughness: .48, metalness: .04 }),
+      metal: new THREE.MeshStandardMaterial({ map: brushed, color: C('#b08d57'), roughness: .34, metalness: .85 }),
+      fabric2: new THREE.MeshStandardMaterial({ map: fabric, color: C('#f2e8d4'), roughness: .85 }),
+      mattress: new THREE.MeshStandardMaterial({ map: fabric, color: C('#f4efe2'), roughness: .8 }),
+      pillow: new THREE.MeshStandardMaterial({ map: fabric, color: C('#fbf7ee'), roughness: .85 }),
+      pillowAccent: new THREE.MeshStandardMaterial({ map: fabric, color: C('#c2410c'), roughness: .75 }),
+      panel: std('#4e331c', .5, .05),
+      base: new THREE.MeshStandardMaterial({ color: C('#c96a2a'), roughness: .45, metalness: .05 }),
+      glow: glowMat('#ffd9a0', 1.8)
+    } : {                   // ASHLEY CONTEMPORARY — sleek cream, gray, black
+      era: W,
+      main: new THREE.MeshStandardMaterial({ map: fabric, color: C('#e8e2d6'), roughness: .8 }),
+      main2: new THREE.MeshStandardMaterial({ map: fabric, color: C('#d5d8dc'), roughness: .75 }),
+      black: new THREE.MeshStandardMaterial({ color: C('#1d2127'), roughness: .28, metalness: .15 }),
+      panel: new THREE.MeshStandardMaterial({ map: fabric, color: C('#9aa0a8'), roughness: .7 }),
+      wood: new THREE.MeshStandardMaterial({ map: fabric, color: C('#b9bfc7'), roughness: .7 }),
+      metal: new THREE.MeshStandardMaterial({ map: brushed, color: C('#c7ccd3'), roughness: .2, metalness: .9 }),
+      mattress: new THREE.MeshStandardMaterial({ map: fabric, color: C('#f5f5f3'), roughness: .75 }),
+      pillow: new THREE.MeshStandardMaterial({ map: fabric, color: C('#ffffff'), roughness: .8 }),
+      base: new THREE.MeshStandardMaterial({ color: C('#f2f3f6'), roughness: .5, metalness: .05 }),
+      glow: glowMat('#cfe6ff', 2.2)
     };
   }
   const TEAM_MATS = { w: teamMats(W), o: teamMats(O) };
@@ -762,109 +768,159 @@ if (typeof window === 'undefined') {
   }
 
   const BUILD = {
-    P(m) {                                          // Ashley associate
+    P(m, era) {                                     // dining chair
       const g = new THREE.Group();
-      g.add(box(.19, .13, .14, SHARED.dark, 0, .065, 0));
-      g.add(cyl(.10, .13, .22, SHARED.red, 0, .24, 0));
-      g.add(box(.05, .05, .012, SHARED.white, 0, .25, .092));
-      g.add(sph(.095, SHARED.skin, 0, .44, 0));
-      g.add(cyl(.1, .1, .05, m.cap, 0, .505, 0));
-      g.add(cyl(.125, .125, .018, m.cap, 0, .492, .03));
-      return g;
-    },
-    R(m) {                                          // distribution fortress
-      const g = new THREE.Group();
-      g.add(box(.66, .08, .6, m.trim, 0, .04, 0));
-      g.add(box(.58, .44, .48, m.wall, 0, .30, 0));
-      g.add(roundedBox(.64, .06, .54, .02, m.metal, 0, .55, 0));
-      g.add(roundedBox(.16, .1, .16, .02, m.metal, -.16, .63, 0));
-      g.add(roundedBox(.16, .1, .16, .02, m.metal, .17, .63, .05));
-      g.add(box(.2, .24, .02, SHARED.dark, 0, .17, .245));
-      g.add(box(.2, .24, .02, SHARED.dark, 0, .17, -.245));
-      g.add(box(.22, .035, .024, m.metal, 0, .315, .246));
-      g.add(box(.22, .035, .024, m.metal, 0, .315, -.246));
-      g.add(box(.17, .68, .17, m.accent, -.2, .38, -.16));
-      for (let i = 0; i < 3; i++) {
-        const win = new THREE.Mesh(new THREE.BoxGeometry(.02, .07, .09), m.glow);
-        win.position.set(-.292, .2 + i * .17, -.16);
-        g.add(win);
-      }
-      g.add(cyl(.018, .018, .12, m.metal, -.2, .77, -.16));
-      g.add(sph(.032, m.glow, -.2, .84, -.16));
-      return g;
-    },
-    N(m) {                                          // delivery champion (box truck)
-      const g = new THREE.Group();
-      g.add(box(.34, .1, .7, SHARED.dark, 0, .1, 0));
-      g.add(roundedBox(.42, .36, .46, .05, m.paint, 0, .38, -.1));
-      g.add(box(.434, .06, .47, m.metal, 0, .3, -.1));
-      g.add(roundedBox(.38, .26, .24, .05, m.main2, 0, .21, .25));
-      const ws = new THREE.Mesh(new THREE.BoxGeometry(.32, .13, .02), SHARED.glass);
-      ws.position.set(0, .26, .372);
-      g.add(ws);
-      g.add(box(.32, .09, .03, m.metal, 0, .13, .375));
-      for (const dx of [-.11, .11]) g.add(sph(.032, m.glow, dx, .12, .375));
-      for (const wz of [-.24, .04, .27]) for (const wx of [-.2, .2]) {
-        const tire = cyl(.08, .08, .07, SHARED.rubber, wx, .08, wz);
-        tire.rotation.z = Math.PI / 2;
-        g.add(tire);
-        const hub = cyl(.045, .045, .074, m.metal, wx, .08, wz);
-        hub.rotation.z = Math.PI / 2;
-        g.add(hub);
+      if (era === O) {                              // Heritage: wooden dining chair
+        const legG = new THREE.CylinderGeometry(.017, .014, .3, 8);
+        for (const [lx, lz] of [[-.11, .1], [.11, .1], [-.11, -.1], [.11, -.1]]) {
+          const leg = new THREE.Mesh(legG, m.wood);
+          leg.position.set(lx, .15, lz);
+          leg.castShadow = true;
+          g.add(leg);
+        }
+        g.add(roundedBox(.3, .045, .28, .018, m.wood, 0, .315, 0));
+        for (const sx of [-.115, .115]) g.add(cyl(.014, .014, .32, m.wood, sx, .48, -.105, 8));
+        for (let i = 0; i < 3; i++) g.add(box(.23, .032, .018, m.wood, 0, .42 + i * .075, -.105));
+        g.add(roundedBox(.27, .055, .03, .018, m.wood, 0, .615, -.105));
+      } else {                                      // Contemporary: upholstered dining chair
+        g.add(roundedBox(.3, .06, .28, .025, m.main, 0, .3, 0));
+        g.add(roundedBox(.3, .27, .05, .04, m.main, 0, .47, -.115, -.12));
+        const legG = new THREE.CylinderGeometry(.011, .011, .3, 8);
+        for (const [lx, lz] of [[-.11, .1], [.11, .1], [-.11, -.1], [.11, -.1]]) {
+          const leg = new THREE.Mesh(legG, m.metal);
+          leg.position.set(lx, .15, lz);
+          leg.rotation.z = lx < 0 ? .07 : -.07;
+          leg.castShadow = true;
+          g.add(leg);
+        }
       }
       return g;
     },
-    B(m) {                                          // design master with measuring staff
+    R(m, era) {                                     // dresser
       const g = new THREE.Group();
-      const robe = new THREE.Mesh(lathe([[0.001, 0], [.26, .01], [.27, .05], [.21, .11], [.14, .22], [.115, .40], [.135, .5], [.10, .55], [0.001, .57]]), m.main);
-      robe.castShadow = true; g.add(robe);
-      g.add(torus(.085, .028, m.accent, .575));
-      g.add(sph(.10, SHARED.skin, 0, .655, 0));
-      g.add(cyl(.012, .012, .78, m.metal, .19, .39, .05));
-      g.add(box(.07, .07, .07, m.glow, .19, .82, .05));
-      g.add(sph(.028, m.glow, .19, .89, .05));
-      g.add(torus(.155, .012, m.accent, .24));
-      g.add(torus(.125, .012, m.accent, .38));
+      if (era === O) {                              // Heritage: rustic oak dresser
+        g.add(roundedBox(.58, .48, .38, .03, m.wood, 0, .31, 0));
+        g.add(roundedBox(.64, .05, .44, .015, m.wood, 0, .575, 0));
+        for (let i = 0; i < 3; i++) {
+          g.add(box(.48, .115, .02, m.wood, 0, .18 + i * .14, .2));
+          g.add(box(.48, .115, .02, m.wood, 0, .18 + i * .14, -.2));
+          for (const kx of [-.07, .07]) {
+            g.add(sph(.024, m.metal, kx, .18 + i * .14, .215));
+            g.add(sph(.024, m.metal, kx, .18 + i * .14, -.215));
+          }
+        }
+        for (const [fx, fz] of [[-.25, .15], [.25, .15], [-.25, -.15], [.25, -.15]])
+          g.add(cyl(.028, .035, .08, m.wood, fx, .04, fz, 10));
+      } else {                                      // Contemporary: sleek black six-drawer
+        g.add(roundedBox(.58, .5, .36, .02, m.black, 0, .32, 0));
+        for (let row = 0; row < 3; row++) for (const dx of [-.14, .14]) {
+          g.add(box(.24, .13, .02, m.panel, dx, .17 + row * .145, .19));
+          g.add(box(.24, .13, .02, m.panel, dx, .17 + row * .145, -.19));
+          g.add(box(.17, .014, .015, m.metal, dx, .17 + row * .145, .202));
+          g.add(box(.17, .014, .015, m.metal, dx, .17 + row * .145, -.202));
+        }
+        for (const [fx, fz] of [[-.24, .13], [.24, .13], [-.24, -.13], [.24, -.13]])
+          g.add(cyl(.013, .013, .09, m.metal, fx, .045, fz, 8));
+      }
       return g;
     },
-    Q(m) {                                          // queen of comfort
+    N(m, era) {                                     // recliner (faces the opponent)
       const g = new THREE.Group();
-      const gown = new THREE.Mesh(lathe([[0.001, 0], [.30, .012], [.31, .05], [.245, .11], [.16, .24], [.125, .42], [.105, .56], [.15, .62], [.115, .65], [0.001, .67]]), m.main);
-      gown.castShadow = true; g.add(gown);
-      g.add(torus(.15, .013, m.accent, .24));
-      g.add(torus(.128, .013, m.accent, .37));
-      g.add(sph(.115, m.main2, 0, .73, 0, 1, 1.15, .9));
-      g.add(sph(.092, SHARED.skin, 0, .86, 0));
-      g.add(torus(.075, .018, m.metal, .955));
-      for (let i = 0; i < 5; i++) {
-        const a = i / 5 * Math.PI * 2;
-        const sp = new THREE.Mesh(new THREE.ConeGeometry(.018, .055, 8), m.metal);
-        sp.position.set(Math.cos(a) * .075, .975, Math.sin(a) * .075);
-        sp.castShadow = true;
-        g.add(sp);
+      if (era === O) {                              // Heritage: brown leather recliner
+        g.add(box(.44, .05, .42, m.wood, 0, .05, 0));
+        g.add(roundedBox(.42, .17, .4, .07, m.main, 0, .17, 0));
+        g.add(roundedBox(.42, .46, .15, .08, m.main, 0, .45, -.15, -.2));
+        g.add(roundedBox(.1, .32, .34, .05, m.main, -.21, .38, -.02, -.08));
+        g.add(roundedBox(.1, .32, .34, .05, m.main, .21, .38, -.02, -.08));
+        g.add(roundedBox(.32, .07, .3, .03, m.main, 0, .13, .33, .3));
+      } else {                                      // Contemporary: gray power recliner
+        g.add(cyl(.17, .19, .05, m.metal, 0, .025, 0, 20));
+        g.add(roundedBox(.4, .13, .36, .05, m.main, 0, .14, 0));
+        g.add(roundedBox(.38, .48, .11, .05, m.main, 0, .4, -.15, -.12));
+        g.add(roundedBox(.3, .1, .08, .04, m.main2, 0, .66, -.2, -.12));
+        g.add(roundedBox(.07, .18, .3, .04, m.panel, -.19, .22, .02));
+        g.add(roundedBox(.07, .18, .3, .04, m.panel, .19, .22, .02));
+        g.add(roundedBox(.34, .05, .26, .025, m.main, 0, .1, .3, .3));
+        g.add(box(.06, .09, .02, m.black, .14, .2, .16));
+        g.add(sph(.012, m.glow, .14, .21, .172));
+        g.add(sph(.012, m.glow, .14, .19, .172));
       }
-      g.add(sph(.02, m.glow, 0, 1.0, 0));
       return g;
     },
-    K(m) {                                          // furniture king on recliner throne
+    B(m, era) {                                     // floor lamp
       const g = new THREE.Group();
-      g.add(box(.62, .07, .58, m.trim, 0, .035, 0));
-      g.add(box(.5, .17, .48, m.main, 0, .19, 0));
-      g.add(box(.5, .72, .16, m.main2, 0, .52, -.2, -.18));
-      for (let i = 0; i < 6; i++) {
-        g.add(sph(.022, m.trim, -.16 + (i % 3) * .16, .42 + Math.floor(i / 3) * .2, -.122));
+      if (era === O) {                              // Heritage: traditional bronze lamp
+        g.add(cyl(.2, .23, .05, m.metal, 0, .025, 0, 24));
+        g.add(cyl(.02, .03, .68, m.metal, 0, .38, 0, 12));
+        g.add(cyl(.036, .036, .035, m.metal, 0, .56, 0, 12));
+        const neck = cyl(.014, .014, .26, m.metal, .07, .78, .02, 8);
+        neck.rotation.z = -.5;
+        g.add(neck);
+        const shade = new THREE.Mesh(new THREE.ConeGeometry(.17, .22, 24, 1, true),
+          new THREE.MeshStandardMaterial({ map: fabric, color: C('#f2e8d4'), roughness: .85, side: THREE.DoubleSide }));
+        shade.position.set(.15, .84, .02);
+        shade.castShadow = true;
+        g.add(shade);
+        g.add(sph(.05, m.glow, .15, .8, .02));
+        g.add(cyl(.006, .006, .12, m.metal, -.05, .5, .03, 6));
+        g.add(sph(.012, m.glow, -.05, .43, .03));
+      } else {                                      // Contemporary: modern LED lamp
+        g.add(cyl(.17, .19, .04, m.black, 0, .02, 0, 24));
+        g.add(box(.035, .8, .035, m.panel, 0, .42, 0));
+        g.add(box(.02, .55, .05, m.glow, .022, .62, .05));
+        g.add(box(.11, .02, .04, m.metal, .02, .86, .05));
+        g.add(cyl(.02, .02, .02, m.metal, -.05, .3, .04, 10));
       }
-      g.add(box(.44, .13, .18, m.accent, 0, .78, -.26, -.18));
-      g.add(box(.12, .34, .5, m.accent, -.26, .3, .03));
-      g.add(box(.12, .34, .5, m.accent, .26, .3, .03));
-      g.add(cyl(.13, .15, .4, m.accent, 0, .47, .03));
-      g.add(sph(.105, SHARED.skin, 0, .77, .05));
-      g.add(cyl(.105, .12, .09, m.metal, 0, .855, .05));
-      for (let i = 0; i < 5; i++) {
-        const a = i / 5 * Math.PI * 2;
-        g.add(sph(.018, m.glow, Math.cos(a) * .09, .9, .05));
+      return g;
+    },
+    Q(m, era) {                                     // sectional
+      const g = new THREE.Group();
+      if (era === O) {                              // Heritage: brown leather sectional
+        g.add(roundedBox(.6, .28, .4, .07, m.main, 0, .19, -.02));
+        g.add(roundedBox(.6, .38, .14, .07, m.main, 0, .48, -.17));
+        g.add(roundedBox(.27, .22, .11, .05, m.main, -.15, .74, -.17));
+        g.add(roundedBox(.27, .22, .11, .05, m.main, .15, .74, -.17));
+        g.add(roundedBox(.26, .26, .32, .07, m.main, -.2, .18, .27));
+        g.add(roundedBox(.16, .15, .06, .045, m.pillowAccent, .18, .42, -.06, -.35));
+        for (const [fx, fz] of [[-.26, -.14], [.26, -.14], [-.26, .32], [.26, .32], [.1, .38]])
+          g.add(cyl(.022, .022, .1, m.wood, fx, .05, fz, 8));
+      } else {                                      // Contemporary: cream modular sectional
+        g.add(roundedBox(.36, .26, .42, .04, m.main, -.11, .18, 0));
+        g.add(roundedBox(.3, .26, .38, .04, m.main, .24, .18, .08));
+        g.add(roundedBox(.62, .16, .1, .03, m.main, 0, .46, -.2));
+        g.add(roundedBox(.2, .12, .34, .03, m.main2, -.11, .34, .04));
+        g.add(roundedBox(.26, .03, .34, .015, m.main, .24, .33, .08));
+        for (const [fx, fz] of [[-.26, -.16], [.28, -.16], [-.26, .18], [.36, .24]])
+          g.add(cyl(.012, .012, .1, m.metal, fx, .05, fz, 8));
       }
-      g.add(sph(.032, m.metal, 0, .925, .05));
+      return g;
+    },
+    K(m, era) {                                     // bed
+      const g = new THREE.Group();
+      if (era === O) {                              // Heritage: traditional wood king bed
+        g.add(roundedBox(.64, .8, .09, .04, m.wood, 0, .46, -.21));
+        for (const px of [-.29, .29]) g.add(cyl(.028, .032, .9, m.wood, px, .49, -.21, 10));
+        for (const px of [-.29, .29]) g.add(sph(.042, m.metal, px, .96, -.21));
+        for (let i = 0; i < 3; i++) g.add(box(.14, .52, .03, m.wood, -.16 + i * .16, .44, -.185));
+        g.add(roundedBox(.64, .28, .07, .03, m.wood, 0, .2, .22));
+        g.add(box(.07, .1, .42, m.wood, -.3, .16, .02));
+        g.add(box(.07, .1, .42, m.wood, .3, .16, .02));
+        g.add(roundedBox(.56, .13, .42, .05, m.mattress, 0, .2, 0));
+        g.add(roundedBox(.19, .07, .22, .035, m.pillow, -.13, .3, -.06));
+        g.add(roundedBox(.19, .07, .22, .035, m.pillow, .13, .3, -.06));
+      } else {                                      // Contemporary: upholstered platform bed
+        g.add(roundedBox(.62, .78, .1, .06, m.main2, 0, .45, -.21));
+        for (let i = 0; i < 6; i++)
+          g.add(sph(.016, m.panel, -.19 + (i % 3) * .19, .3 + Math.floor(i / 3) * .2, -.155));
+        g.add(roundedBox(.58, .16, .48, .05, m.panel, 0, .1, .01));
+        g.add(roundedBox(.52, .12, .4, .05, m.mattress, 0, .2, .01));
+        g.add(roundedBox(.42, .07, .2, .03, m.pillow, 0, .29, -.1));
+        const led = new THREE.Mesh(new THREE.BoxGeometry(.5, .02, .02), m.glow);
+        led.position.set(0, .03, .245);
+        g.add(led);
+        for (const [fx, fz] of [[-.24, .18], [.24, .18], [-.24, -.18], [.24, -.18]])
+          g.add(cyl(.014, .014, .08, m.metal, fx, .04, fz, 8));
+      }
       return g;
     }
   };
@@ -885,8 +941,8 @@ if (typeof window === 'undefined') {
   }
 
   function buildPiece(t, team) {
-    const g = BUILD[t](TEAM_MATS[team]);
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(.4, .42, .05, 26), TEAM_MATS[team].main);
+    const g = BUILD[t](TEAM_MATS[team], team);
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(.4, .42, .05, 26), TEAM_MATS[team].base);
     base.position.y = .025;
     base.castShadow = true;
     g.add(base);
