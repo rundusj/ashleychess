@@ -550,6 +550,17 @@ if (typeof window === 'undefined') {
   soldSign.visible = false;
   scene.add(soldSign);
 
+  const tagTex = canvasTex(1024, 56, ctx => {
+    ctx.font = '700 34px Inter, Segoe UI, sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = 'rgba(248,134,11,.95)';
+    ctx.fillText('EVERY MOVE. A POWER MOVE.', 512, 28);
+  });
+  const tagSign = new THREE.Mesh(new THREE.PlaneGeometry(4.2, .23),
+    new THREE.MeshBasicMaterial({ map: tagTex, transparent: true, opacity: .95 }));
+  tagSign.position.set(0, -.71, 5.702);
+  boardGroup.add(tagSign);
+
   function labelSprite(txt) {
     const t = canvasTex(128, 128, ctx => {
       ctx.font = '700 84px Inter, Segoe UI, sans-serif';
@@ -683,10 +694,127 @@ if (typeof window === 'undefined') {
     frame.castShadow = true;
     env.add(frame);
     const art = new THREE.Mesh(new THREE.PlaneGeometry(3.1, 3.7),
-      new THREE.MeshStandardMaterial({ map: posterTex(i), roughness: .6 }));
+      new THREE.MeshStandardMaterial({ map: (i === 1 || i === 2) ? valuesTex(i - 1) : posterTex(i), roughness: .6 }));
     art.position.set(-9 + i * 6, 1.05, -15.405);
     env.add(art);
   }
+
+  function valuesTex(i) {
+    return canvasTex(512, 612, ctx => {
+      const g = ctx.createLinearGradient(0, 0, 0, 612);
+      g.addColorStop(0, '#f7eddc'); g.addColorStop(1, '#e3d3b4');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, 512, 612);
+      ctx.fillStyle = '#ea580c'; ctx.fillRect(0, 0, 512, 8);
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#1f2937';
+      ctx.font = '800 40px Inter, Segoe UI, sans-serif';
+      ctx.fillText(i === 0 ? 'CORE VALUES' : 'GROWTH VALUES', 256, 62);
+      ctx.fillStyle = '#ea580c'; ctx.fillRect(196, 82, 120, 4);
+      ctx.textAlign = 'left';
+      const items = i === 0 ? [
+        ['Honesty & Integrity', 'Be forthright.'],
+        ['Passion, Drive & Discipline', 'Give everything you have to your job.'],
+        ['Dirty Fingernail', 'You get what you inspect, not what you expect.'],
+        ['Continuous Improvement', 'Know the business.'],
+        ['Growth Focused', 'Always dominate and be in a #1 position in the furniture industry.']
+      ] : [
+        ['A Culture of Leadership', 'Lead at every level in the organization.'],
+        ['Customer Centric', 'Deliver on what is promised to the customer.'],
+        ['Boundaryless', 'Work for the greater good of the organization.']
+      ];
+      let y = 132;
+      for (const [name, desc] of items) {
+        ctx.fillStyle = '#b3450b';
+        ctx.font = '700 26px Inter, Segoe UI, sans-serif';
+        ctx.fillText(name, 40, y);
+        y += 30;
+        ctx.fillStyle = '#3a4150';
+        ctx.font = '400 21px Inter, Segoe UI, sans-serif';
+        let line = '';
+        for (const w of desc.split(' ')) {
+          const t = line ? line + ' ' + w : w;
+          if (ctx.measureText(t).width > 430) { ctx.fillText(line, 40, y); y += 25; line = w; } else line = t;
+        }
+        if (line) { ctx.fillText(line, 40, y); y += 25; }
+        y += 18;
+      }
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#1f2937';
+      ctx.font = '800 26px Inter, Segoe UI, sans-serif';
+      ctx.fillText('A S H L E Y', 256, 584);
+    });
+  }
+  function bannerTex(kind) {
+    return canvasTex(512, 1024, ctx => {
+      ctx.textAlign = 'center';
+      if (kind === 'brand') {
+        ctx.fillStyle = '#14161c'; ctx.fillRect(0, 0, 512, 1024);
+        ctx.fillStyle = '#ea580c'; ctx.fillRect(0, 0, 512, 14);
+        ctx.fillStyle = '#f3e9d7';
+        ctx.font = '800 64px Inter, Segoe UI, sans-serif';
+        ctx.fillText('A S H L E Y', 256, 300);
+        ctx.fillStyle = '#f8860b';
+        ctx.font = '800 46px Inter, Segoe UI, sans-serif';
+        ctx.fillText('EVERY MOVE.', 256, 470);
+        ctx.fillText('A POWER MOVE.', 256, 530);
+        ctx.fillStyle = '#9ca3af';
+        ctx.font = '600 26px Inter, Segoe UI, sans-serif';
+        ctx.fillText('THE COMFORT WARS', 256, 600);
+        ctx.fillStyle = '#ea580c'; ctx.fillRect(156, 660, 200, 4);
+        return;
+      }
+      ctx.fillStyle = '#f7eddc'; ctx.fillRect(0, 0, 512, 1024);
+      ctx.fillStyle = '#ea580c'; ctx.fillRect(0, 0, 512, 110);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '800 42px Inter, Segoe UI, sans-serif';
+      ctx.fillText(kind === 'core' ? 'CORE VALUES' : 'GROWTH VALUES', 256, 70);
+      ctx.fillStyle = '#ea580c'; ctx.fillRect(0, 110, 512, 8);
+      ctx.fillStyle = '#2b3240';
+      const names = kind === 'core'
+        ? ['Honesty & Integrity', 'Passion, Drive & Discipline', 'Dirty Fingernail', 'Continuous Improvement', 'Growth Focused']
+        : ['A Culture of Leadership', 'Customer Centric', 'Boundaryless'];
+      let y = 216;
+      for (const n of names) {
+        ctx.font = '700 34px Inter, Segoe UI, sans-serif';
+        let line = '';
+        for (const w of n.split(' ')) {
+          const t = line ? line + ' ' + w : w;
+          if (ctx.measureText(t).width > 440) { ctx.fillText(line, 256, y); y += 44; line = w; } else line = t;
+        }
+        if (line) { ctx.fillText(line, 256, y); y += 44; }
+        y += 26;
+      }
+      ctx.fillStyle = '#9ca3af';
+      ctx.font = '600 24px Inter, Segoe UI, sans-serif';
+      ctx.fillText('A S H L E Y   F U R N I T U R E', 256, 962);
+    });
+  }
+  function rollBanner(tex, x, z) {
+    const g = new THREE.Group();
+    const foot = new THREE.Mesh(new THREE.BoxGeometry(.7, .06, .5), std('#2a2d33', .4, .5));
+    foot.position.y = .03;
+    foot.castShadow = true;
+    g.add(foot);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(.025, .025, 2.6, 10), std('#8a8f98', .35, .8));
+    pole.position.y = 1.3;
+    pole.castShadow = true;
+    g.add(pole);
+    const banner = new THREE.Mesh(new THREE.PlaneGeometry(1.05, 2.1),
+      new THREE.MeshStandardMaterial({ map: tex, roughness: .75, side: THREE.DoubleSide }));
+    banner.position.set(0, 1.5, .12);
+    banner.castShadow = true;
+    g.add(banner);
+    const bar = new THREE.Mesh(new THREE.CylinderGeometry(.018, .018, 1.1, 8), std('#8a8f98', .35, .8));
+    bar.rotation.z = Math.PI / 2;
+    bar.position.set(0, 2.55, .12);
+    g.add(bar);
+    g.position.set(x, -.96, z);
+    g.lookAt(0, -.96, 0);
+    env.add(g);
+  }
+  rollBanner(bannerTex('core'), -4.9, -7.6);
+  rollBanner(bannerTex('growth'), 4.9, -7.6);
+  rollBanner(bannerTex('brand'), 0, -8.6);
 
   /* dust */
   const dustN = 240, dustPos = new Float32Array(dustN * 3), dustSeed = [];
