@@ -7,11 +7,13 @@ furniture-themed armies (recliner King, delivery-truck Knight, distribution-cent
 Rook, Design-Master Bishop, Queen of Comfort, and red-shirted Ashley associates as pawns).
 
 ## How to play
-1. Double-click `index.html` (any modern browser, no install).
-2. **Play on this PC** — pass & play on one computer.
-3. **Host an online game** — get a 6-character code, share it.
-4. **Join with a game code** — enter the code, play from anywhere.
-   (Online play needs internet on both sides; local play works fully offline.)
+- **From the website:** open **https://rundusj.github.io/ashleychess/** on any PC — no download needed.
+- **Play on this PC** — pass & play on one computer.
+- **Host an online game** — press "Copy invite link" and send it however you like
+  (text, email, chat). It looks like `https://rundusj.github.io/ashleychess/#join-ABCXYZ`.
+- **Join** — click the invite link: the game opens and connects automatically.
+  No link? Open the game and enter the 6-character code instead.
+- Online play needs internet on both sides; local play works fully offline.
 
 White moves first. Drag to rotate the board, wheel/pinch to zoom, click a piece
 to see its legal moves. Captures play a short cinematic (toggle 🎬 to turn off,

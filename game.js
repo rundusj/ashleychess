@@ -332,8 +332,8 @@ if (typeof window === 'undefined') {
   const cam = { r: 12.8, phi: 1.03, theta: 0, rt: 12.8, pt: 1.03, tt: 0 };
 
   /* ---------- lights ---------- */
-  const hemi = new THREE.HemisphereLight(C('#fff2e2'), C('#191420'), .55);
-  const key = new THREE.DirectionalLight(C('#fff6ea'), 1.05);
+  const hemi = new THREE.HemisphereLight(C('#ffffff'), C('#1a1a24'), .5);
+  const key = new THREE.DirectionalLight(C('#ffffff'), 1.0);
   key.position.set(6, 12, 5);
   key.castShadow = true;
   key.shadow.mapSize.set(2048, 2048);
@@ -358,7 +358,7 @@ if (typeof window === 'undefined') {
   const boardGroup = new THREE.Group(), sqGroup = new THREE.Group(), markGroup = new THREE.Group();
   scene.add(boardGroup, sqGroup, markGroup);
   const sqMeshes = [];
-  const lightSq = std('#efe4cf', .32, .02), darkSq = std('#4d3b2a', .48, .04);
+  const lightSq = std('#e2cda6', .38, .02), darkSq = std('#4d3b2a', .48, .04);
   for (let r = 0; r < 8; r++) {
     sqMeshes.push([]);
     for (let c = 0; c < 8; c++) {
@@ -524,11 +524,15 @@ if (typeof window === 'undefined') {
   };
   function teamMats(team) {
     return team === O ? {
-      main: std('#f8860b', .48, .06), main2: std('#ea580c', .5, .05), accent: std('#1f2937', .55, .1),
-      metal: std('#aab2bc', .32, .82), trim: std('#374151', .5, .2), glow: SHARED.glowO
+      main: new THREE.MeshStandardMaterial({ color: C('#ea580c'), roughness: .42, metalness: .05, emissive: C('#c2410c'), emissiveIntensity: .18 }),
+      main2: std('#c2410c', .45, .05), accent: std('#1f2937', .55, .1),
+      metal: std('#aab2bc', .32, .82), trim: std('#374151', .5, .2), glow: SHARED.glowO,
+      cap: std('#1f2937', .5, .15)
     } : {
-      main: std('#f3e9d7', .55, .04), main2: std('#e9dcc3', .55, .04), accent: std('#5b4230', .5, .08),
-      metal: std('#d9a441', .3, .85), trim: std('#8a6a4a', .5, .15), glow: SHARED.glowC
+      main: new THREE.MeshStandardMaterial({ color: C('#f4f5f7'), roughness: .5, metalness: .04 }),
+      main2: std('#e4e7ec', .5, .04), accent: std('#5b4230', .5, .08),
+      metal: std('#d9a441', .3, .85), trim: std('#8a6a4a', .5, .15), glow: SHARED.glowC,
+      cap: std('#d9a441', .35, .6)
     };
   }
   const TEAM_MATS = { w: teamMats(W), o: teamMats(O) };
@@ -566,8 +570,8 @@ if (typeof window === 'undefined') {
       g.add(cyl(.10, .13, .22, SHARED.red, 0, .24, 0));
       g.add(box(.05, .05, .012, SHARED.white, 0, .25, .092));
       g.add(sph(.095, SHARED.skin, 0, .44, 0));
-      g.add(cyl(.1, .1, .05, m.accent, 0, .505, 0));
-      g.add(cyl(.125, .125, .018, m.accent, 0, .492, .03));
+      g.add(cyl(.1, .1, .05, m.cap, 0, .505, 0));
+      g.add(cyl(.125, .125, .018, m.cap, 0, .492, .03));
       return g;
     },
     R(m) {                                          // distribution fortress
@@ -673,6 +677,10 @@ if (typeof window === 'undefined') {
 
   function buildPiece(t, team) {
     const g = BUILD[t](TEAM_MATS[team]);
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(.4, .42, .05, 26), TEAM_MATS[team].main);
+    base.position.y = .025;
+    base.castShadow = true;
+    g.add(base);
     if (team === W) g.rotation.y = Math.PI;
     return g;
   }
@@ -1208,6 +1216,14 @@ if (typeof window === 'undefined') {
   const ICE = { iceServers: [{ urls: ['stun:stun.l.google.com:19302'] }] };
   const CODE_ALPHA = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   const genCode = () => Array.from({ length: 6 }, () => CODE_ALPHA[(Math.random() * CODE_ALPHA.length) | 0]).join('');
+  const INVITE_BASE = location.protocol.indexOf('http') === 0
+    ? location.origin + location.pathname
+    : 'https://rundusj.github.io/ashleychess/';
+  const inviteLink = code => INVITE_BASE + '#join-' + code;
+  function copyText(txt, done) {
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(done, done);
+    else done();
+  }
 
   function beginOnline(myColor) {
     mode = myColor === 'w' ? 'host' : 'join';
@@ -1259,7 +1275,8 @@ if (typeof window === 'undefined') {
     net.peer = peer;
     peer.on('open', () => {
       $('codeDisplay').textContent = code;
-      setHostStatus('Waiting for your opponent… share the code above.');
+      $('linkBox').textContent = inviteLink(code);
+      setHostStatus('Waiting for your opponent… send them the link above.');
     });
     peer.on('connection', c => {
       if (net.conn) { try { c.close(); } catch (e) { /* ignore */ } return; }
@@ -1322,11 +1339,8 @@ if (typeof window === 'undefined') {
     if (net.peer) { try { net.peer.destroy(); } catch (e) { /* ignore */ } net.peer = null; }
     showMenu('home');
   }));
-  $('copyCode').addEventListener('click', () => {
-    const done = () => setHostStatus('Copied! Send it to your opponent.');
-    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(net.code || '').then(done, done);
-    else done();
-  });
+  $('copyCode').addEventListener('click', () => copyText(net.code || '', () => setHostStatus('Code copied.')));
+  $('copyLink').addEventListener('click', () => copyText($('linkBox').textContent, () => setHostStatus('Invite link copied — send it to your opponent.')));
   $('joinGo').addEventListener('click', () => { SFX.ui(); joinOnline(); });
   $('joinInput').addEventListener('keydown', e => { if (e.key === 'Enter') joinOnline(); });
 
@@ -1522,7 +1536,18 @@ if (typeof window === 'undefined') {
   statusInfo = gameStatus(board, turn, ep);
   updateHUD();
   if (location.hash.indexOf('sold') >= 0) soldStaging();
-  else if (DEMO) { soundOn = false; demo(); }
+  else if (location.hash.indexOf('hostui') >= 0) {
+    showMenu('host');
+    $('codeDisplay').textContent = 'K7QX2M';
+    $('linkBox').textContent = inviteLink('K7QX2M');
+    setHostStatus('Waiting for your opponent… send them the link above.');
+  } else if (DEMO) { soundOn = false; demo(); }
+  const joinHash = location.hash.match(/^#join-([A-Za-z0-9]{6})$/i);
+  if (joinHash && location.hash.indexOf('sold') < 0) {
+    showMenu('join');
+    $('joinInput').value = joinHash[1].toUpperCase();
+    joinOnline();
+  }
   loop();
 })();
 }
