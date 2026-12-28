@@ -816,6 +816,34 @@ if (typeof window === 'undefined') {
   rollBanner(bannerTex('growth'), 4.9, -7.6);
   rollBanner(bannerTex('brand'), 0, -8.6);
 
+  /* values placards standing on the board rim, one pair facing each player */
+  function rimPlacard(kind, x, z, faceOut) {
+    const outer = new THREE.Group();
+    const inner = new THREE.Group();
+    inner.rotation.x = -.22;
+    const back = new THREE.Mesh(new THREE.BoxGeometry(.78, 1.42, .035), matFrame);
+    back.position.set(0, .69, -.02);
+    back.castShadow = true;
+    inner.add(back);
+    const panel = new THREE.Mesh(new THREE.PlaneGeometry(.72, 1.36),
+      new THREE.MeshStandardMaterial({ map: bannerTex(kind), roughness: .7 }));
+    panel.position.set(0, .69, .002);
+    inner.add(panel);
+    for (const fx of [-.28, .28]) {
+      const foot = new THREE.Mesh(new THREE.CylinderGeometry(.022, .022, .06, 8), std('#2a2d33', .4, .5));
+      foot.position.set(fx, .03, 0);
+      inner.add(foot);
+    }
+    outer.add(inner);
+    outer.position.set(x, -.12, z);
+    if (faceOut) outer.rotation.y = Math.PI;
+    boardGroup.add(outer);
+  }
+  rimPlacard('core', -4.2, 4.24, false);
+  rimPlacard('growth', 4.2, 4.24, false);
+  rimPlacard('growth', -4.2, -4.24, true);
+  rimPlacard('core', 4.2, -4.24, true);
+
   /* dust */
   const dustN = 240, dustPos = new Float32Array(dustN * 3), dustSeed = [];
   for (let i = 0; i < dustN; i++) {
