@@ -1087,6 +1087,7 @@ if (typeof window === 'undefined') {
   let net = { peer: null, conn: null, myColor: null, connected: false, code: null };
   const pieceMeshes = [];                  // [r][c] -> group
   let animLock = 0, skipFast = false, cineOn = true, soundOn = true, cineActive = false;
+  let joinAttempts = 0;
   const visualQueue = [];
 
   function resetGameState() {
@@ -1654,8 +1655,11 @@ if (typeof window === 'undefined') {
     mode = myColor === 'w' ? 'host' : 'join';
     net.myColor = myColor;
     net.connected = true;
+    joinAttempts = 0;
     resetGame();
     $('menu').classList.add('hidden');
+    $('joinCard').classList.add('hidden');
+    $('waitCard').style.display = 'none';
     cam.tt = myColor === O ? Math.PI : 0;
     cam.theta = cam.tt;
     setBanner('Connected — you play ' + nameOf(myColor) + (myColor === W ? ' (you move first)' : ''));
@@ -1702,6 +1706,7 @@ if (typeof window === 'undefined') {
       $('codeDisplay').textContent = code;
       $('linkBox').textContent = inviteLink(code);
       setHostStatus('Waiting for your opponent… send them the link above.');
+      showWaitCard();
     });
     peer.on('connection', c => {
       if (net.conn) { try { c.close(); } catch (e) { /* ignore */ } return; }
@@ -1713,32 +1718,65 @@ if (typeof window === 'undefined') {
     });
   }
 
+  function showWaitCard() {
+    $('menu').classList.add('hidden');
+    $('waitCard').style.display = '';
+    $('waitCode').textContent = net.code || '······';
+  }
+  function hideWaitCard() { $('waitCard').style.display = 'none'; }
+  function showJoinCard(code, autoStart) {
+    $('menu').classList.add('hidden');
+    $('joinCard').classList.remove('hidden');
+    $('joinFail').style.display = 'none';
+    setJoinStatus('');
+    if (code) $('joinInput').value = code;
+    if (autoStart) joinOnline();
+  }
+  function hideJoinCard() { $('joinCard').classList.add('hidden'); $('joinFail').style.display = 'none'; }
+
   function joinOnline() {
     const code = $('joinInput').value.trim().toUpperCase();
     if (code.length !== 6) { setJoinStatus('Enter the 6-character code.', true); return; }
-    setJoinStatus('Connecting…');
+    $('joinFail').style.display = 'none';
+    setJoinStatus('Connecting' + (joinAttempts ? ' · attempt ' + (joinAttempts + 1) + ' of 3' : '') + '…');
+    if (net.peer) { try { net.peer.destroy(); } catch (e) { /* ignore */ } }
     const peer = new Peer({ config: ICE });
     net.peer = peer;
     let settled = false;
+    function retryOrFail(msg) {
+      settled = true;
+      if (joinAttempts < 2) {
+        joinAttempts++;
+        setJoinStatus(msg + ' Trying again…');
+        setTimeout(() => {
+          if (!net.connected && !$('joinCard').classList.contains('hidden')) joinOnline();
+        }, 3500);
+      } else {
+        joinAttempts = 0;
+        setJoinStatus(msg, true);
+        $('joinFail').style.display = '';
+        try { peer.destroy(); } catch (e) { /* ignore */ }
+      }
+    }
     const timer = setTimeout(() => {
       if (settled) return;
-      settled = true;
-      setJoinStatus('Could not connect. Check the code and both players’ internet.', true);
-      try { peer.destroy(); } catch (e) { /* ignore */ }
+      retryOrFail('Could not connect.');
     }, 12000);
     peer.on('open', () => {
       const c = peer.connect('ashcw2-' + code, { reliable: true });
-      c.on('open', () => { settled = true; clearTimeout(timer); wireConn(c); c.send({ t: 'hi' }); });
-      c.on('error', () => {
-        if (settled) return;
-        settled = true; clearTimeout(timer);
-        setJoinStatus('Connection failed.', true);
+      c.on('open', () => {
+        settled = true;
+        clearTimeout(timer);
+        wireConn(c);
+        c.send({ t: 'hi' });
       });
+      c.on('error', () => { if (!settled) { clearTimeout(timer); retryOrFail('Connection failed.'); } });
     });
     peer.on('error', e => {
       if (settled) return;
-      settled = true; clearTimeout(timer);
-      setJoinStatus(e.type === 'peer-unavailable' ? 'No game found with that code.' : 'Could not reach the game server (' + e.type + ').', true);
+      clearTimeout(timer);
+      if (e.type === 'peer-unavailable') retryOrFail('No game found with that code yet.');
+      else retryOrFail('Could not reach the game server (' + e.type + ').');
     });
   }
 
@@ -1754,11 +1792,10 @@ if (typeof window === 'undefined') {
     $('menu').classList.remove('hidden');
     $('menuHome').style.display = section === 'home' ? '' : 'none';
     $('menuHost').style.display = section === 'host' ? '' : 'none';
-    $('menuJoin').style.display = section === 'join' ? '' : 'none';
   }
   $('mLocal').addEventListener('click', () => { SFX.ui(); mode = 'local'; net.myColor = null; resetGame(); $('menu').classList.add('hidden'); });
   $('mHost').addEventListener('click', () => { SFX.ui(); hostOnline(); });
-  $('mJoin').addEventListener('click', () => { SFX.ui(); showMenu('join'); setTimeout(() => $('joinInput').focus(), 60); });
+  $('mJoin').addEventListener('click', () => { SFX.ui(); showJoinCard(null, false); });
   document.querySelectorAll('[data-menu]').forEach(b => b.addEventListener('click', () => {
     SFX.ui();
     if (net.peer) { try { net.peer.destroy(); } catch (e) { /* ignore */ } net.peer = null; }
@@ -1766,8 +1803,31 @@ if (typeof window === 'undefined') {
   }));
   $('copyCode').addEventListener('click', () => copyText(net.code || '', () => setHostStatus('Code copied.')));
   $('copyLink').addEventListener('click', () => copyText($('linkBox').textContent, () => setHostStatus('Invite link copied — send it to your opponent.')));
-  $('joinGo').addEventListener('click', () => { SFX.ui(); joinOnline(); });
-  $('joinInput').addEventListener('keydown', e => { if (e.key === 'Enter') joinOnline(); });
+  $('joinGo').addEventListener('click', () => { SFX.ui(); joinAttempts = 0; joinOnline(); });
+  $('joinInput').addEventListener('keydown', e => { if (e.key === 'Enter') { joinAttempts = 0; joinOnline(); } });
+  $('joinRetry').addEventListener('click', () => { SFX.ui(); joinAttempts = 0; joinOnline(); });
+  $('joinLocal').addEventListener('click', () => {
+    SFX.ui();
+    if (net.peer) { try { net.peer.destroy(); } catch (e) { /* ignore */ } net.peer = null; }
+    hideJoinCard();
+    mode = 'local'; net.myColor = null; resetGame();
+  });
+  $('joinBack').addEventListener('click', () => {
+    SFX.ui();
+    if (net.peer) { try { net.peer.destroy(); } catch (e) { /* ignore */ } net.peer = null; }
+    hideJoinCard();
+    showMenu('home');
+  });
+  $('waitCopy').addEventListener('click', () => {
+    copyText(inviteLink(net.code || ''), () => { $('waitCopy').textContent = 'Copied!'; setTimeout(() => { $('waitCopy').textContent = 'Copy invite link'; }, 1800); });
+  });
+  $('waitCancel').addEventListener('click', () => {
+    SFX.ui();
+    if (net.peer) { try { net.peer.destroy(); } catch (e) { /* ignore */ } }
+    net = { peer: null, conn: null, myColor: null, connected: false, code: null };
+    mode = 'local';
+    hideWaitCard();
+  });
 
   /* ---------- buttons ---------- */
   function resetGame() {
@@ -1802,6 +1862,8 @@ if (typeof window === 'undefined') {
     if (net.peer) { try { net.peer.destroy(); } catch (e) { /* ignore */ } }
     net = { peer: null, conn: null, myColor: null, connected: false, code: null };
     mode = 'local';
+    hideWaitCard();
+    hideJoinCard();
     resetGame();
     showMenu('home');
   });
@@ -1990,10 +2052,8 @@ if (typeof window === 'undefined') {
     setHostStatus('Waiting for your opponent… send them the link above.');
   } else if (DEMO) { soundOn = false; demo(); }
   const joinHash = location.hash.match(/^#join-([A-Za-z0-9]{6})$/i);
-  if (joinHash && location.hash.indexOf('sold') < 0) {
-    showMenu('join');
-    $('joinInput').value = joinHash[1].toUpperCase();
-    joinOnline();
+  if (joinHash && location.hash.indexOf('sold') < 0 && location.hash.indexOf('cap') < 0) {
+    showJoinCard(joinHash[1].toUpperCase(), true);
   }
   loop();
 })();
