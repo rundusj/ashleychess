@@ -1239,6 +1239,7 @@ if (typeof window === 'undefined') {
 
     animLock++;
     const mesh = pieceMeshes[from.r][from.c];
+    const victimMesh = capSq ? pieceMeshes[capSq.r][capSq.c] : null;
     pieceMeshes[from.r][from.c] = null;
     pieceMeshes[to.r][to.c] = mesh;
     if (mesh) mesh.userData.sqRef = { r: to.r, c: to.c };
@@ -1305,17 +1306,15 @@ if (typeof window === 'undefined') {
     };
 
     const removeCaptured = () => {
-      if (!capSq || !res.captured) return;
-      const cm = pieceMeshes[capSq.r][capSq.c];
-      pieceMeshes[capSq.r][capSq.c] = null;
-      if (!cm) return;
+      if (!capSq || !res.captured || !victimMesh) return;
+      if (capSq.r !== to.r || capSq.c !== to.c) pieceMeshes[capSq.r][capSq.c] = null;   // en passant square
       burst(sqX(capSq.c), .45, sqZ(capSq.r), res.captured.c === O ? '#f8860b' : '#f8e8c8', 20, 2.2, 2.4);
       burst(sqX(capSq.c), .35, sqZ(capSq.r), '#ffffff', 10, 1.4, 1.8);
       shake(.05);
       tween(240, k => {
-        cm.rotation.z = (capSq.c % 2 ? 1 : -1) * 1.35 * k;
-        cm.position.y = -.05 * k;
-      }, () => tween(280, k => { cm.scale.setScalar(1 - k); }, () => pieceGroup.remove(cm)));
+        victimMesh.rotation.z = (capSq.c % 2 ? 1 : -1) * 1.35 * k;
+        victimMesh.position.y = -.05 * k;
+      }, () => tween(280, k => { victimMesh.scale.setScalar(1 - k); }, () => pieceGroup.remove(victimMesh)));
     };
     const slideRook = () => {
       if (!rookMesh) return;
@@ -1744,12 +1743,34 @@ if (typeof window === 'undefined') {
     updateHUD();
   }
 
+  /* ---------- capture regression staging (#cap): white rook takes orange pawn ---------- */
+  function capStaging() {
+    mode = 'local';
+    board = Array.from({ length: 8 }, () => Array(8).fill(null));
+    board[2][4] = { t: 'P', c: O, m: false };   // orange pawn on e6 (victim)
+    board[4][4] = { t: 'R', c: W, m: false };   // white rook on e4 (attacker)
+    board[0][4] = { t: 'K', c: O, m: false };
+    board[7][4] = { t: 'K', c: W, m: false };
+    board[7][0] = { t: 'R', c: W, m: true };
+    turn = W; ep = null; pliesPlayed = 0; history = [];
+    plies = []; captured = { w: [], o: [] };
+    gameOver = false; statusInfo = null; pendingPromo = null;
+    cineOn = false;
+    syncAllVisuals();
+    $('menu').classList.add('hidden');
+    statusInfo = gameStatus(board, turn, ep);
+    updateHUD();
+    const mv = legalMoves(board, 4, 4, ep).find(x => x.r === 2 && x.c === 4);
+    if (mv) executeMove({ r: 4, c: 4 }, { r: 2, c: 4 }, mv, false, null);
+  }
+
   /* ---------- boot ---------- */
   resetGameState();
   syncAllVisuals();
   statusInfo = gameStatus(board, turn, ep);
   updateHUD();
   if (location.hash.indexOf('sold') >= 0) soldStaging();
+  else if (location.hash.indexOf('cap') >= 0) capStaging();
   else if (location.hash.indexOf('hostui') >= 0) {
     showMenu('host');
     $('codeDisplay').textContent = 'K7QX2M';
