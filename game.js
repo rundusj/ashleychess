@@ -1,0 +1,1528 @@
+/* ============================================================
+   ASHLEY CHESS · THE COMFORT WARS
+   "Every Move. A Power Move."
+   Two-player 3D chess — local (pass & play) or online (game code).
+   Orange Army vs White Army. Traditional chess rules.
+   ============================================================ */
+'use strict';
+
+/* ================= 1. CHESS ENGINE (pure, node-testable) ================= */
+const O = 'o', W = 'w';
+const FILES = 'abcdefgh';
+const opp = c => (c === W ? O : W);
+const alg = s => FILES[s.c] + (8 - s.r);
+
+function initialBoard() {
+  const b = Array.from({ length: 8 }, () => Array(8).fill(null));
+  const back = ['R', 'N', 'B', 'Q', 'K', 'B', 'N', 'R'];
+  for (let c = 0; c < 8; c++) {
+    b[0][c] = { t: back[c], c: O, m: false };
+    b[1][c] = { t: 'P', c: O, m: false };
+    b[6][c] = { t: 'P', c: W, m: false };
+    b[7][c] = { t: back[c], c: W, m: false };
+  }
+  return b;
+}
+
+const KN = [[1, 2], [2, 1], [2, -1], [1, -2], [-1, -2], [-2, -1], [-2, 1], [-1, 2]];
+const ROOK_D = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+const BISH_D = [[1, 1], [1, -1], [-1, 1], [-1, -1]];
+const KING_D = ROOK_D.concat(BISH_D);
+const on = (r, c) => r >= 0 && r < 8 && c >= 0 && c < 8;
+
+function pseudoMoves(board, r, c, ep) {
+  const p = board[r][c];
+  if (!p) return [];
+  const out = [];
+  const push = (rr, cc, fl) => out.push(Object.assign({ r: rr, c: cc }, fl || {}));
+  const last = p.c === W ? 0 : 7, dir = p.c === W ? -1 : 1, start = p.c === W ? 6 : 1;
+
+  if (p.t === 'P') {
+    if (on(r + dir, c) && !board[r + dir][c]) {
+      push(r + dir, c, r + dir === last ? { promo: 'Q' } : {});
+      if (r === start && !board[r + 2 * dir][c]) push(r + 2 * dir, c, { dbl: true });
+    }
+    for (const dc of [-1, 1]) {
+      const rr = r + dir, cc = c + dc;
+      if (!on(rr, cc)) continue;
+      const q = board[rr][cc];
+      if (q && q.c !== p.c) push(rr, cc, rr === last ? { promo: 'Q' } : {});
+      else if (!q && ep && ep.r === rr && ep.c === cc) push(rr, cc, { ep: true });
+    }
+  } else if (p.t === 'N') {
+    for (const [dr, dc] of KN) {
+      const rr = r + dr, cc = c + dc;
+      if (on(rr, cc) && (!board[rr][cc] || board[rr][cc].c !== p.c)) push(rr, cc);
+    }
+  } else if (p.t === 'K') {
+    for (const [dr, dc] of KING_D) {
+      const rr = r + dr, cc = c + dc;
+      if (on(rr, cc) && (!board[rr][cc] || board[rr][cc].c !== p.c)) push(rr, cc);
+    }
+  } else {
+    const dirs = p.t === 'R' ? ROOK_D : p.t === 'B' ? BISH_D : KING_D;
+    for (const [dr, dc] of dirs) {
+      let rr = r + dr, cc = c + dc;
+      while (on(rr, cc)) {
+        const q = board[rr][cc];
+        if (!q) push(rr, cc);
+        else { if (q.c !== p.c) push(rr, cc); break; }
+        rr += dr; cc += dc;
+      }
+    }
+  }
+  return out;
+}
+
+function attacked(board, r, c, by) {
+  const pr = by === W ? r + 1 : r - 1;
+  for (const dc of [-1, 1]) {
+    if (on(pr, c + dc)) { const q = board[pr][c + dc]; if (q && q.c === by && q.t === 'P') return true; }
+  }
+  for (const [dr, dc] of KN) {
+    const rr = r + dr, cc = c + dc;
+    if (on(rr, cc)) { const q = board[rr][cc]; if (q && q.c === by && q.t === 'N') return true; }
+  }
+  for (const [dr, dc] of KING_D) {
+    const rr = r + dr, cc = c + dc;
+    if (on(rr, cc)) { const q = board[rr][cc]; if (q && q.c === by && q.t === 'K') return true; }
+  }
+  for (const [dr, dc] of ROOK_D) {
+    let rr = r + dr, cc = c + dc;
+    while (on(rr, cc)) {
+      const q = board[rr][cc];
+      if (q) { if (q.c === by && (q.t === 'R' || q.t === 'Q')) return true; break; }
+      rr += dr; cc += dc;
+    }
+  }
+  for (const [dr, dc] of BISH_D) {
+    let rr = r + dr, cc = c + dc;
+    while (on(rr, cc)) {
+      const q = board[rr][cc];
+      if (q) { if (q.c === by && (q.t === 'B' || q.t === 'Q')) return true; break; }
+      rr += dr; cc += dc;
+    }
+  }
+  return false;
+}
+
+function findKing(board, color) {
+  for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
+    const p = board[r][c];
+    if (p && p.t === 'K' && p.c === color) return { r, c };
+  }
+  return null;
+}
+
+function inCheck(board, color) {
+  const k = findKing(board, color);
+  return k ? attacked(board, k.r, k.c, opp(color)) : false;
+}
+
+function cloneBoard(b) { return b.map(row => row.map(p => (p ? { t: p.t, c: p.c, m: p.m } : null))); }
+
+function applyMove(board, from, to, opt) {
+  opt = opt || {};
+  const p = board[from.r][from.c];
+  let captured = null, epNew = null;
+  const dbl = p.t === 'P' && Math.abs(to.r - from.r) === 2;
+  if (dbl) epNew = { r: (from.r + to.r) / 2, c: to.c };
+  if (p.t === 'P' && from.c !== to.c && !board[to.r][to.c]) {   // en passant
+    captured = board[from.r][to.c];
+    board[from.r][to.c] = null;
+  } else if (board[to.r][to.c]) {
+    captured = board[to.r][to.c];
+  }
+  board[to.r][to.c] = { t: opt.promo || p.t, c: p.c, m: true };
+  board[from.r][from.c] = null;
+  if (opt.castle) {
+    const rf = opt.castle === 'k' ? 7 : 0, rt = opt.castle === 'k' ? 5 : 2;
+    board[from.r][rt] = board[from.r][rf];
+    board[from.r][rf] = null;
+    if (board[from.r][rt]) board[from.r][rt].m = true;
+  }
+  return { captured, epNew };
+}
+
+function legalMoves(board, r, c, ep) {
+  const p = board[r][c];
+  if (!p) return [];
+  let moves = pseudoMoves(board, r, c, ep);
+
+  if (p.t === 'K' && !p.m && !inCheck(board, p.c)) {            // castling
+    const r0 = p.c === W ? 7 : 0;
+    if (r === r0 && c === 4) {
+      const rk = board[r0][7], rq = board[r0][0];
+      if (rk && rk.t === 'R' && rk.c === p.c && !rk.m &&
+          !board[r0][5] && !board[r0][6] &&
+          !attacked(board, r0, 4, opp(p.c)) && !attacked(board, r0, 5, opp(p.c)) && !attacked(board, r0, 6, opp(p.c)))
+        moves.push({ r: r0, c: 6, castle: 'k' });
+      if (rq && rq.t === 'R' && rq.c === p.c && !rq.m &&
+          !board[r0][1] && !board[r0][2] && !board[r0][3] &&
+          !attacked(board, r0, 4, opp(p.c)) && !attacked(board, r0, 3, opp(p.c)) && !attacked(board, r0, 2, opp(p.c)))
+        moves.push({ r: r0, c: 2, castle: 'q' });
+    }
+  }
+
+  const legal = [];
+  for (const mv of moves) {
+    const b2 = cloneBoard(board);
+    applyMove(b2, { r, c }, { r: mv.r, c: mv.c }, { promo: mv.promo, castle: mv.castle });
+    if (!inCheck(b2, p.c)) legal.push(mv);
+  }
+  return legal;
+}
+
+function hasAnyLegal(board, color, ep) {
+  for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
+    const p = board[r][c];
+    if (p && p.c === color && legalMoves(board, r, c, ep).length) return true;
+  }
+  return false;
+}
+
+function insufficient(board) {
+  const rest = [];
+  for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
+    const p = board[r][c];
+    if (p && p.t !== 'K') rest.push(p.t);
+  }
+  return rest.length === 0 || (rest.length === 1 && (rest[0] === 'N' || rest[0] === 'B'));
+}
+
+function gameStatus(board, turn, ep) {
+  const check = inCheck(board, turn);
+  if (!hasAnyLegal(board, turn, ep)) {
+    if (check) return { over: true, check: true, how: 'checkmate', winner: opp(turn) };
+    return { over: true, check: false, how: 'stalemate', winner: null };
+  }
+  if (insufficient(board)) return { over: true, check: false, how: 'material', winner: null };
+  return { over: false, check };
+}
+
+function perft(board, depth, turn, ep) {
+  if (depth === 0) return 1;
+  let n = 0;
+  for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
+    const p = board[r][c];
+    if (!p || p.c !== turn) continue;
+    for (const mv of legalMoves(board, r, c, ep)) {
+      const b2 = cloneBoard(board);
+      const res = applyMove(b2, { r, c }, { r: mv.r, c: mv.c }, { promo: mv.promo, castle: mv.castle });
+      n += perft(b2, depth - 1, opp(turn), res.epNew);
+    }
+  }
+  return n;
+}
+
+function sanFor(board, from, to, mv) {
+  const p = board[from.r][from.c];
+  if (p.t === 'K' && mv.castle) return mv.castle === 'k' ? 'O-O' : 'O-O-O';
+  const isCap = !!board[to.r][to.c] || (p.t === 'P' && from.c !== to.c);
+  let s;
+  if (p.t === 'P') s = (isCap ? FILES[from.c] + 'x' : '') + alg(to) + (mv.promo ? '=' + mv.promo : '');
+  else s = p.t + (isCap ? 'x' : '') + alg(to);
+  return s;
+}
+
+/* ================= 2. ENGINE SELF-TESTS (run: node game.js) ================= */
+function runNodeTests() {
+  const A = (cond, msg) => { if (!cond) { console.error('FAIL: ' + msg); process.exitCode = 1; } };
+  const t0 = Date.now();
+
+  let b = initialBoard();
+  let n = 0;
+  for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++)
+    if (b[r][c] && b[r][c].c === W) n += legalMoves(b, r, c).length;
+  A(n === 20, 'start position should give White 20 moves, got ' + n);
+  A(perft(b, 1, W) === 20, 'perft(1) ' + perft(b, 1, W));
+  A(perft(b, 2, W) === 400, 'perft(2) ' + perft(b, 2, W));
+  A(perft(b, 3, W) === 8902, 'perft(3) ' + perft(b, 3, W));
+  console.log('perft(4) = ' + perft(b, 4, W) + ' (expect 197281)');
+
+  b = initialBoard();                                            // fool's mate: 1.f3 e5 2.g4 Qh4#
+  applyMove(b, { r: 6, c: 5 }, { r: 5, c: 5 });                  // f3
+  applyMove(b, { r: 1, c: 4 }, { r: 3, c: 4 });                  // e5
+  applyMove(b, { r: 6, c: 6 }, { r: 4, c: 6 });                  // g4
+  applyMove(b, { r: 0, c: 3 }, { r: 4, c: 7 });                  // Qh4#
+  let st = gameStatus(b, W);
+  A(st.over && st.how === 'checkmate' && st.winner === O, "fool's mate not detected: " + JSON.stringify(st));
+
+  b = initialBoard();                                            // castling kingside
+  b[7][5] = null; b[7][6] = null;
+  let mv = legalMoves(b, 7, 4).find(m => m.r === 7 && m.c === 6 && m.castle === 'k');
+  A(!!mv, 'castling kingside should be legal');
+  b[6][6] = { t: 'B', c: O, m: false };                          // bishop on g2 attacks f1 -> illegal
+  mv = legalMoves(b, 7, 4).find(m => m.r === 7 && m.c === 6);
+  A(!mv, 'castling through attacked square must be illegal');
+
+  b = Array.from({ length: 8 }, () => Array(8).fill(null));      // en passant
+  b[3][4] = { t: 'P', c: W, m: true };                           // white pawn e5
+  b[3][3] = { t: 'P', c: O, m: true };                           // black pawn just played d7-d5
+  b[0][4] = { t: 'K', c: O, m: false }; b[7][4] = { t: 'K', c: W, m: false };
+  mv = legalMoves(b, 3, 4, { r: 2, c: 3 }).find(m => m.r === 2 && m.c === 3);
+  A(!!mv, 'en passant should be available');
+  applyMove(b, { r: 3, c: 4 }, { r: 2, c: 3 });
+  A(!b[3][3], 'en passant must remove the passed pawn');
+  A(b[2][3] && b[2][3].t === 'P' && b[2][3].c === W, 'pawn should land on d6');
+
+  b = Array.from({ length: 8 }, () => Array(8).fill(null));      // promotion
+  b[1][0] = { t: 'P', c: W, m: true };
+  b[0][4] = { t: 'K', c: O, m: false }; b[7][4] = { t: 'K', c: W, m: false };
+  applyMove(b, { r: 1, c: 0 }, { r: 0, c: 0 }, { promo: 'Q' });
+  A(b[0][0] && b[0][0].t === 'Q', 'promotion should create a queen');
+
+  b = Array.from({ length: 8 }, () => Array(8).fill(null));      // stalemate
+  b[0][0] = { t: 'K', c: O, m: false };
+  b[2][1] = { t: 'K', c: W, m: false };
+  b[1][2] = { t: 'Q', c: W, m: false };
+  st = gameStatus(b, O);
+  A(st.over && st.how === 'stalemate', 'stalemate position not detected: ' + JSON.stringify(st));
+
+  b = Array.from({ length: 8 }, () => Array(8).fill(null));      // bare kings -> draw
+  b[0][0] = { t: 'K', c: O, m: false };
+  b[7][7] = { t: 'K', c: W, m: false };
+  st = gameStatus(b, W);
+  A(st.over && st.how === 'material', 'bare kings should be a draw');
+
+  console.log((process.exitCode ? 'ENGINE TESTS FAILED' : 'All engine tests passed ✔') + ' in ' + (Date.now() - t0) + ' ms');
+}
+
+/* ================= 3. BROWSER GAME ================= */
+if (typeof window === 'undefined') {
+  runNodeTests();
+} else {
+(function boot() {
+  const $ = id => document.getElementById(id);
+  window.onerror = (msg) => {
+    const el = $('errOverlay');
+    el.style.display = 'block';
+    el.textContent = '⚠ ' + msg;
+  };
+
+  if (typeof THREE === 'undefined') { window.onerror('3D library failed to load (three.min.js missing)'); return; }
+
+  /* ---------- constants ---------- */
+  const DEMO = location.hash.indexOf('demo') >= 0;
+  const SPEED = DEMO ? 3.2 : 1;                    // demo mode runs animations faster
+  const sqX = c => (c - 3.5), sqZ = r => (r - 3.5);
+  const GLYPH = { P: '♟', N: '♞', B: '♝', R: '♜', Q: '♛', K: '♚' };
+
+  const C = h => new THREE.Color(h).convertSRGBToLinear();
+  const std = (h, rough, metal) => new THREE.MeshStandardMaterial({ color: C(h), roughness: rough, metalness: metal || 0 });
+  const glowMat = (h, i) => new THREE.MeshStandardMaterial({ color: C(h), emissive: C(h), emissiveIntensity: i || 1, roughness: .5 });
+
+  /* ---------- renderer / scene ---------- */
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.setSize(innerWidth, innerHeight);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.outputEncoding = THREE.sRGBEncoding;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.05;
+  $('stage').appendChild(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  const bgA = C('#191420'), bgB = C('#0a0914'), bgNow = C('#191420');
+  scene.background = bgNow;
+  scene.fog = new THREE.Fog(bgNow, 18, 52);
+
+  const camera = new THREE.PerspectiveCamera(46, innerWidth / innerHeight, .1, 120);
+  const cam = { r: 12.8, phi: 1.03, theta: 0, rt: 12.8, pt: 1.03, tt: 0 };
+
+  /* ---------- lights ---------- */
+  const hemi = new THREE.HemisphereLight(C('#fff2e2'), C('#191420'), .55);
+  const key = new THREE.DirectionalLight(C('#fff6ea'), 1.05);
+  key.position.set(6, 12, 5);
+  key.castShadow = true;
+  key.shadow.mapSize.set(2048, 2048);
+  key.shadow.camera.left = -7; key.shadow.camera.right = 7;
+  key.shadow.camera.top = 7; key.shadow.camera.bottom = -7;
+  key.shadow.camera.near = 2; key.shadow.camera.far = 32;
+  key.shadow.bias = -0.0004;
+  const rimL = new THREE.DirectionalLight(C('#ff8a3c'), .35);
+  rimL.position.set(-9, 6, -8);
+  const spot = new THREE.SpotLight(C('#ffffff'), .5, 30, .65, .55);
+  spot.position.set(0, 10, 0); spot.target.position.set(0, 0, 0);
+  scene.add(hemi, key, rimL, spot, spot.target);
+
+  const mateSpot = new THREE.SpotLight(C('#ffb35c'), 0, 26, .38, .5);
+  mateSpot.position.set(0, 8.5, 2);
+  scene.add(mateSpot, mateSpot.target);
+
+  const lightLive = { hemi: .55, key: 1.05, lamp: .4, glow: .55, spot: .5 };
+  const lightTarget = Object.assign({}, lightLive);
+
+  /* ---------- board ---------- */
+  const boardGroup = new THREE.Group(), sqGroup = new THREE.Group(), markGroup = new THREE.Group();
+  scene.add(boardGroup, sqGroup, markGroup);
+  const sqMeshes = [];
+  const lightSq = std('#efe4cf', .32, .02), darkSq = std('#4d3b2a', .48, .04);
+  for (let r = 0; r < 8; r++) {
+    sqMeshes.push([]);
+    for (let c = 0; c < 8; c++) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(.97, .12, .97), (r + c) % 2 ? darkSq : lightSq);
+      m.position.set(sqX(c), -.06, sqZ(r));
+      m.receiveShadow = true;
+      m.userData.sq = { r, c };
+      sqMeshes[r].push(m);
+      sqGroup.add(m);
+    }
+  }
+  const rim = new THREE.Mesh(new THREE.BoxGeometry(9.1, .34, 9.1), std('#14161c', .4, .25));
+  rim.position.y = -.29; rim.receiveShadow = true;
+  const platform = new THREE.Mesh(new THREE.BoxGeometry(11.4, .5, 11.4), std('#0e1013', .5, .1));
+  platform.position.y = -.71; platform.receiveShadow = true;
+  const glowPlane = new THREE.Mesh(new THREE.PlaneGeometry(10.6, 10.6),
+    new THREE.MeshBasicMaterial({ color: C('#f8860b'), transparent: true, opacity: .2, blending: THREE.AdditiveBlending, depthWrite: false }));
+  glowPlane.rotation.x = -Math.PI / 2; glowPlane.position.y = -.455;
+  boardGroup.add(rim, platform, glowPlane);
+
+  function canvasTex(w, h, draw) {
+    const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+    draw(cv.getContext('2d'));
+    const t = new THREE.CanvasTexture(cv);
+    t.anisotropy = 4;
+    return t;
+  }
+  const ashTex = canvasTex(1024, 160, ctx => {
+    ctx.font = '800 92px Inter, Segoe UI, sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillStyle = 'rgba(243,233,215,.85)';
+    ctx.fillText('A S H L E Y', 512, 84);
+  });
+  const ashleySign = new THREE.Mesh(new THREE.PlaneGeometry(3.4, .52),
+    new THREE.MeshBasicMaterial({ map: ashTex, transparent: true, opacity: .9 }));
+  ashleySign.position.set(0, -.22, 4.561);
+  boardGroup.add(ashleySign);
+
+  const soldTex = canvasTex(512, 256, ctx => {
+    ctx.strokeStyle = '#f8860b'; ctx.lineWidth = 10;
+    ctx.strokeRect(14, 14, 484, 228);
+    ctx.font = '900 120px Inter, Segoe UI, sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.shadowColor = '#f8860b'; ctx.shadowBlur = 45;
+    ctx.fillStyle = '#f8860b';
+    ctx.fillText('SOLD!', 256, 128);
+  });
+  const soldSign = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 1.7),
+    new THREE.MeshBasicMaterial({ map: soldTex, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false }));
+  soldSign.position.set(0, 7, 0);
+  soldSign.visible = false;
+  scene.add(soldSign);
+
+  function labelSprite(txt) {
+    const t = canvasTex(128, 128, ctx => {
+      ctx.font = '700 84px Inter, Segoe UI, sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#cdd2da';
+      ctx.fillText(txt, 64, 68);
+    });
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, transparent: true, opacity: .85, depthWrite: false }));
+    s.scale.set(.58, .58, 1);
+    return s;
+  }
+  for (let c = 0; c < 8; c++) for (const zz of [-4.32, 4.32]) {
+    const s = labelSprite(FILES[c]); s.position.set(sqX(c), -.1, zz); scene.add(s);
+  }
+  for (let r = 0; r < 8; r++) for (const xx of [-4.32, 4.32]) {
+    const s = labelSprite(String(8 - r)); s.position.set(xx, -.1, sqZ(r)); scene.add(s);
+  }
+
+  /* ---------- showroom environment ---------- */
+  const env = new THREE.Group(); scene.add(env);
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), std('#131017', .42, .12));
+  floor.rotation.x = -Math.PI / 2; floor.position.y = -.96; floor.receiveShadow = true;
+  env.add(floor);
+
+  function sofa(mMat, aMat) {
+    const g = new THREE.Group();
+    const add = (geo, mat, x, y, z) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, z); m.castShadow = true; m.receiveShadow = true; g.add(m);
+    };
+    add(new THREE.BoxGeometry(3, .55, 1.35), mMat, 0, .35, 0);
+    add(new THREE.BoxGeometry(3, .8, .32), mMat, 0, .88, -.52);
+    add(new THREE.BoxGeometry(.34, .72, 1.35), aMat, -1.33, .58, 0);
+    add(new THREE.BoxGeometry(.34, .72, 1.35), aMat, 1.33, .58, 0);
+    for (let i = 0; i < 3; i++) add(new THREE.BoxGeometry(.82, .17, 1.0), mMat, -.93 + i * .93, .71, .12);
+    return g;
+  }
+  const matOrange = std('#c2410c', .55, .05), matCream = std('#e9dcc3', .6, .03), matChar = std('#262b33', .6, .08);
+  const sofaSpec = [[-10.5, -3, .6], [10.5, -4, -.5], [-11, 6, 2.6], [11, 7, 1.2], [-2, -11, .1], [4, -11.5, -.4]];
+  const sofaMats = [matOrange, matChar, matCream, matOrange, matChar, matCream];
+  sofaSpec.forEach((p, i) => {
+    const s = sofa(sofaMats[i], matChar);
+    s.position.set(p[0], -.96, p[1]); s.rotation.y = p[2] + Math.PI;
+    env.add(s);
+  });
+
+  const lampLights = [];
+  function lamp(x, z) {
+    const g = new THREE.Group();
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(.3, .36, .07, 20), std('#8a8f98', .4, .7));
+    base.position.y = .03;
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(.045, .045, 2.6, 10), std('#8a8f98', .35, .8));
+    pole.position.y = 1.35;
+    const shade = new THREE.Mesh(new THREE.ConeGeometry(.62, .6, 24, 1, true),
+      new THREE.MeshStandardMaterial({ color: C('#f3e6c8'), roughness: .8, side: THREE.DoubleSide }));
+    shade.position.y = 2.85;
+    const bulb = new THREE.Mesh(new THREE.SphereGeometry(.09, 10, 10), glowMat('#ffd9a0', 2));
+    bulb.position.y = 2.68;
+    const pl = new THREE.PointLight(C('#ffcf9c'), 0, 10, 2);
+    pl.position.y = 2.55;
+    g.add(base, pole, shade, bulb, pl);
+    g.position.set(x, -.96, z);
+    lampLights.push(pl);
+    env.add(g);
+  }
+  lamp(-6.8, -6.4); lamp(6.8, -6.4); lamp(-7.4, 7.2); lamp(7.4, 7.2);
+
+  const chan = new THREE.Mesh(new THREE.TorusGeometry(2.2, .09, 10, 40), std('#d9a441', .35, .85));
+  chan.rotation.x = Math.PI / 2; chan.position.y = 6.4;
+  const chanL = new THREE.PointLight(C('#ffdfb0'), .5, 20, 2);
+  chanL.position.y = 5.9;
+  env.add(chan, chanL);
+  for (let i = 0; i < 8; i++) {
+    const b = new THREE.Mesh(new THREE.SphereGeometry(.06, 8, 8), glowMat('#ffe6b8', 2.2));
+    const a = i / 8 * Math.PI * 2;
+    b.position.set(Math.cos(a) * 2.2, 6.28, Math.sin(a) * 2.2);
+    env.add(b);
+  }
+
+  for (let i = 0; i < 4; i++) {
+    const panel = new THREE.Mesh(new THREE.BoxGeometry(3.4, 4, .2), std(i % 2 ? '#1c1f26' : '#efe4cf', .7, .05));
+    panel.position.set(-9 + i * 6, 1.04, -15.5);
+    panel.castShadow = true;
+    env.add(panel);
+    const strip = new THREE.Mesh(new THREE.BoxGeometry(3.4, .08, .05), glowMat('#f8860b', 1.4));
+    strip.position.set(-9 + i * 6, 3.1, -15.38);
+    env.add(strip);
+  }
+
+  /* dust */
+  const dustN = 240, dustPos = new Float32Array(dustN * 3), dustSeed = [];
+  for (let i = 0; i < dustN; i++) {
+    dustPos[i * 3] = (Math.random() - .5) * 22;
+    dustPos[i * 3 + 1] = Math.random() * 6;
+    dustPos[i * 3 + 2] = (Math.random() - .5) * 22;
+    dustSeed.push(Math.random() * 10);
+  }
+  const dustGeo = new THREE.BufferGeometry();
+  dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
+  const dust = new THREE.Points(dustGeo, new THREE.PointsMaterial({
+    color: C('#ffd9a0'), size: .05, transparent: true, opacity: .3, blending: THREE.AdditiveBlending, depthWrite: false
+  }));
+  scene.add(dust);
+
+  /* ---------- piece builders ---------- */
+  const pieceGroup = new THREE.Group(); scene.add(pieceGroup);
+  const SHARED = {
+    red: std('#c0392b', .55, .04), skin: std('#e6c39a', .6, 0), dark: std('#111418', .35, .2),
+    glowO: glowMat('#ff9d3c', 1.6), glowC: glowMat('#ffe9c4', 1.6), white: std('#f5f0e4', .5, .05)
+  };
+  function teamMats(team) {
+    return team === O ? {
+      main: std('#f8860b', .48, .06), main2: std('#ea580c', .5, .05), accent: std('#1f2937', .55, .1),
+      metal: std('#aab2bc', .32, .82), trim: std('#374151', .5, .2), glow: SHARED.glowO
+    } : {
+      main: std('#f3e9d7', .55, .04), main2: std('#e9dcc3', .55, .04), accent: std('#5b4230', .5, .08),
+      metal: std('#d9a441', .3, .85), trim: std('#8a6a4a', .5, .15), glow: SHARED.glowC
+    };
+  }
+  const TEAM_MATS = { w: teamMats(W), o: teamMats(O) };
+
+  const lathe = pts => new THREE.LatheGeometry(pts.map(p => new THREE.Vector2(p[0], p[1])), 28);
+  function box(w, h, d, mat, x, y, z, rx) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    m.position.set(x || 0, y || 0, z || 0);
+    if (rx) m.rotation.x = rx;
+    m.castShadow = true;
+    return m;
+  }
+  function cyl(rt, rb, h, mat, x, y, z, seg) {
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, seg || 20), mat);
+    m.position.set(x || 0, y || 0, z || 0); m.castShadow = true;
+    return m;
+  }
+  function sph(r, mat, x, y, z, sx, sy, sz) {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(r, 18, 14), mat);
+    m.position.set(x || 0, y || 0, z || 0);
+    if (sx) m.scale.set(sx, sy, sz);
+    m.castShadow = true;
+    return m;
+  }
+  function torus(r, t, mat, y) {
+    const m = new THREE.Mesh(new THREE.TorusGeometry(r, t, 10, 26), mat);
+    m.rotation.x = Math.PI / 2; m.position.y = y; m.castShadow = true;
+    return m;
+  }
+
+  const BUILD = {
+    P(m) {                                          // Ashley associate
+      const g = new THREE.Group();
+      g.add(box(.19, .13, .14, SHARED.dark, 0, .065, 0));
+      g.add(cyl(.10, .13, .22, SHARED.red, 0, .24, 0));
+      g.add(box(.05, .05, .012, SHARED.white, 0, .25, .092));
+      g.add(sph(.095, SHARED.skin, 0, .44, 0));
+      g.add(cyl(.1, .1, .05, m.accent, 0, .505, 0));
+      g.add(cyl(.125, .125, .018, m.accent, 0, .492, .03));
+      return g;
+    },
+    R(m) {                                          // distribution fortress
+      const g = new THREE.Group();
+      g.add(box(.66, .08, .6, m.trim, 0, .04, 0));
+      g.add(box(.58, .44, .48, m.main, 0, .30, 0));
+      g.add(box(.62, .05, .52, m.metal, 0, .545, 0));
+      g.add(box(.14, .09, .14, m.metal, -.16, .615, 0));
+      g.add(box(.14, .09, .14, m.metal, .17, .615, .05));
+      g.add(box(.2, .22, .02, SHARED.dark, 0, .17, .245));
+      g.add(box(.2, .22, .02, SHARED.dark, 0, .17, -.245));
+      g.add(box(.21, .03, .022, m.metal, 0, .31, .246));
+      g.add(box(.21, .03, .022, m.metal, 0, .31, -.246));
+      g.add(box(.16, .66, .16, m.accent, -.2, .37, -.16));
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(.014, .34, .07), m.glow);
+      strip.position.set(-.287, .38, -.16); g.add(strip);
+      g.add(cyl(.018, .018, .1, m.metal, -.2, .75, -.16));
+      g.add(sph(.03, m.glow, -.2, .81, -.16));
+      return g;
+    },
+    N(m) {                                          // delivery champion (box truck)
+      const g = new THREE.Group();
+      g.add(box(.34, .09, .7, SHARED.dark, 0, .11, 0));
+      g.add(box(.4, .34, .44, m.main, 0, .36, -.1));
+      g.add(box(.414, .06, .446, m.metal, 0, .3, -.1));
+      g.add(box(.36, .24, .22, m.main2, 0, .2, .24));
+      g.add(box(.3, .11, .02, SHARED.dark, 0, .26, .352));
+      g.add(box(.3, .08, .02, m.metal, 0, .13, .352));
+      for (const dx of [-.09, 0, .09]) g.add(sph(.018, m.glow, dx, .335, .245));
+      for (const wz of [-.24, .02, .26]) for (const wx of [-.19, .19]) {
+        const wh = cyl(.075, .075, .06, SHARED.dark, wx, .075, wz);
+        wh.rotation.z = Math.PI / 2;
+        g.add(wh);
+      }
+      return g;
+    },
+    B(m) {                                          // design master with measuring staff
+      const g = new THREE.Group();
+      const robe = new THREE.Mesh(lathe([[0.001, 0], [.26, .01], [.27, .05], [.21, .11], [.14, .22], [.115, .40], [.135, .5], [.10, .55], [0.001, .57]]), m.main);
+      robe.castShadow = true; g.add(robe);
+      g.add(torus(.085, .028, m.accent, .575));
+      g.add(sph(.10, SHARED.skin, 0, .655, 0));
+      g.add(cyl(.012, .012, .78, m.metal, .19, .39, .05));
+      g.add(box(.07, .07, .07, m.glow, .19, .82, .05));
+      g.add(sph(.028, m.glow, .19, .89, .05));
+      g.add(torus(.155, .012, m.accent, .24));
+      g.add(torus(.125, .012, m.accent, .38));
+      return g;
+    },
+    Q(m) {                                          // queen of comfort
+      const g = new THREE.Group();
+      const gown = new THREE.Mesh(lathe([[0.001, 0], [.30, .012], [.31, .05], [.245, .11], [.16, .24], [.125, .42], [.105, .56], [.15, .62], [.115, .65], [0.001, .67]]), m.main);
+      gown.castShadow = true; g.add(gown);
+      g.add(torus(.15, .013, m.accent, .24));
+      g.add(torus(.128, .013, m.accent, .37));
+      g.add(sph(.115, m.main2, 0, .73, 0, 1, 1.15, .9));
+      g.add(sph(.092, SHARED.skin, 0, .86, 0));
+      g.add(torus(.075, .018, m.metal, .955));
+      for (let i = 0; i < 5; i++) {
+        const a = i / 5 * Math.PI * 2;
+        const sp = new THREE.Mesh(new THREE.ConeGeometry(.018, .055, 8), m.metal);
+        sp.position.set(Math.cos(a) * .075, .975, Math.sin(a) * .075);
+        sp.castShadow = true;
+        g.add(sp);
+      }
+      g.add(sph(.02, m.glow, 0, 1.0, 0));
+      return g;
+    },
+    K(m) {                                          // furniture king on recliner throne
+      const g = new THREE.Group();
+      g.add(box(.62, .07, .58, m.trim, 0, .035, 0));
+      g.add(box(.5, .17, .48, m.main, 0, .19, 0));
+      g.add(box(.5, .72, .16, m.main2, 0, .52, -.2, -.18));
+      g.add(box(.44, .13, .18, m.accent, 0, .78, -.26, -.18));
+      g.add(box(.12, .34, .5, m.accent, -.26, .3, .03));
+      g.add(box(.12, .34, .5, m.accent, .26, .3, .03));
+      g.add(cyl(.13, .15, .4, m.accent, 0, .47, .03));
+      g.add(sph(.105, SHARED.skin, 0, .77, .05));
+      g.add(cyl(.105, .12, .09, m.metal, 0, .855, .05));
+      for (let i = 0; i < 5; i++) {
+        const a = i / 5 * Math.PI * 2;
+        g.add(sph(.018, m.glow, Math.cos(a) * .09, .9, .05));
+      }
+      g.add(sph(.032, m.metal, 0, .925, .05));
+      return g;
+    }
+  };
+
+  /* ---------- game state ---------- */
+  let board, turn, ep, captured, plies, history, gameOver, statusInfo, pendingPromo, pliesPlayed;
+  let mode = 'local';                      // 'local' | 'host' | 'join'
+  let net = { peer: null, conn: null, myColor: null, connected: false, code: null };
+  const pieceMeshes = [];                  // [r][c] -> group
+  let animLock = 0, skipFast = false, cineOn = true, soundOn = true, cineActive = false;
+  const visualQueue = [];
+
+  function resetGameState() {
+    board = initialBoard(); turn = W; ep = null;
+    captured = { w: [], o: [] };
+    plies = []; history = [];
+    gameOver = false; statusInfo = null; pendingPromo = null; pliesPlayed = 0;
+  }
+
+  function buildPiece(t, team) {
+    const g = BUILD[t](TEAM_MATS[team]);
+    if (team === W) g.rotation.y = Math.PI;
+    return g;
+  }
+
+  function syncAllVisuals() {
+    while (pieceGroup.children.length) pieceGroup.remove(pieceGroup.children[0]);
+    for (let r = 0; r < 8; r++) {
+      pieceMeshes[r] = pieceMeshes[r] || [];
+      for (let c = 0; c < 8; c++) pieceMeshes[r][c] = null;
+    }
+    for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
+      const p = board[r][c];
+      if (!p) continue;
+      const g = buildPiece(p.t, p.c);
+      g.position.set(sqX(c), 0, sqZ(r));
+      g.userData.sqRef = { r, c };
+      pieceMeshes[r][c] = g;
+      pieceGroup.add(g);
+    }
+  }
+
+  const snap = () => ({
+    board: cloneBoard(board), turn, ep: ep && { r: ep.r, c: ep.c },
+    captured: { w: captured.w.slice(), o: captured.o.slice() },
+    plies: plies.slice(), pliesPlayed
+  });
+
+  /* ---------- markers ---------- */
+  const dotGeo = new THREE.CylinderGeometry(.11, .11, .03, 20);
+  const ringGeo = new THREE.TorusGeometry(.36, .035, 8, 32);
+  const markMat = new THREE.MeshBasicMaterial({ color: C('#f8860b'), transparent: true, opacity: .75 });
+  const capMat = new THREE.MeshBasicMaterial({ color: C('#ea2f14'), transparent: true, opacity: .85 });
+  const selRing = new THREE.Mesh(new THREE.TorusGeometry(.44, .035, 8, 40), markMat);
+  selRing.rotation.x = Math.PI / 2; selRing.visible = false;
+  const lastA = new THREE.Mesh(new THREE.PlaneGeometry(.94, .94), new THREE.MeshBasicMaterial({ color: C('#f8860b'), transparent: true, opacity: .16, depthWrite: false }));
+  const lastB = lastA.clone();
+  lastA.rotation.x = lastB.rotation.x = -Math.PI / 2;
+  lastA.position.y = lastB.position.y = .012;
+  lastA.visible = lastB.visible = false;
+  const checkRing = new THREE.Mesh(new THREE.TorusGeometry(.46, .05, 8, 40), new THREE.MeshBasicMaterial({ color: C('#ef4444'), transparent: true, opacity: .9 }));
+  checkRing.rotation.x = Math.PI / 2; checkRing.visible = false;
+  const hoverDisc = new THREE.Mesh(new THREE.PlaneGeometry(.9, .9), new THREE.MeshBasicMaterial({ color: C('#ffffff'), transparent: true, opacity: .08, depthWrite: false }));
+  hoverDisc.rotation.x = -Math.PI / 2; hoverDisc.position.y = .011; hoverDisc.visible = false;
+  markGroup.add(selRing, lastA, lastB, checkRing, hoverDisc);
+
+  let sel = null, selMoves = [], dots = [];
+
+  function clearMarkers() {
+    dots.forEach(d => markGroup.remove(d)); dots = [];
+    selRing.visible = false; hoverDisc.visible = false;
+    sel = null;
+  }
+  function showMoves(r, c, moves) {
+    clearMarkers();
+    sel = { r, c }; selMoves = moves;
+    selRing.position.set(sqX(c), .06, sqZ(r));
+    selRing.visible = true;
+    for (const m of moves) {
+      const isCap = !!board[m.r][m.c] || (board[r][c].t === 'P' && m.c !== c);
+      const d = new THREE.Mesh(isCap ? ringGeo : dotGeo, isCap ? capMat : markMat);
+      if (isCap) d.rotation.x = Math.PI / 2;
+      d.position.set(sqX(m.c), .03, sqZ(m.r));
+      markGroup.add(d); dots.push(d);
+    }
+  }
+
+  /* ---------- tween system ---------- */
+  const tweens = [];
+  const easeIO = k => (k < .5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2);
+  function tween(dur, update, done, delay) {
+    const tw = { t0: performance.now() + (delay ? delay / SPEED : 0), dur: Math.max(1, dur / SPEED), update, done };
+    tweens.push(tw);
+    return tw;
+  }
+  function stepTweens(now) {
+    for (let i = tweens.length - 1; i >= 0; i--) {
+      const tw = tweens[i];
+      const k = (now - tw.t0) / tw.dur;
+      if (k < 0) continue;
+      const kk = Math.min(1, k);
+      if (tw.update) tw.update(easeIO(kk), kk);
+      if (kk >= 1) { tweens.splice(i, 1); if (tw.done) tw.done(); }
+    }
+  }
+  function skipAll() {
+    skipFast = true;
+    tweens.forEach(t => { t.dur = 1; });
+  }
+
+  /* ---------- particles ---------- */
+  const parts = [];
+  const partGeo = new THREE.SphereGeometry(.05, 6, 6);
+  function burst(x, y, z, colorHex, n, spread, up) {
+    for (let i = 0; i < n; i++) {
+      const m = new THREE.Mesh(partGeo, new THREE.MeshBasicMaterial({ color: C(colorHex), transparent: true }));
+      m.position.set(x + (Math.random() - .5) * .2, y + Math.random() * .1, z + (Math.random() - .5) * .2);
+      const s = .6 + Math.random() * .9;
+      m.scale.set(s, s, s);
+      scene.add(m);
+      parts.push({
+        m, life: 1, vx: (Math.random() - .5) * spread, vy: (up || 2.2) * (.4 + Math.random() * .9),
+        vz: (Math.random() - .5) * spread, rx: (Math.random() - .5) * 6, rz: (Math.random() - .5) * 6
+      });
+    }
+  }
+  function stepParts(dt) {
+    for (let i = parts.length - 1; i >= 0; i--) {
+      const p = parts[i];
+      p.life -= dt * 1.4;
+      if (p.life <= 0) { scene.remove(p.m); p.m.material.dispose(); parts.splice(i, 1); continue; }
+      p.vy -= 6.5 * dt;
+      p.m.position.x += p.vx * dt; p.m.position.y += p.vy * dt; p.m.position.z += p.vz * dt;
+      p.m.rotation.x += p.rx * dt; p.m.rotation.z += p.rz * dt;
+      p.m.material.opacity = Math.min(1, p.life * 1.6);
+    }
+  }
+  function shake(mag) {
+    tween(mag * 1000 + 140, k => {
+      const m = (1 - k) * mag;
+      camera.position.x += (Math.random() - .5) * m;
+      camera.position.y += (Math.random() - .5) * m * .6;
+      camera.position.z += (Math.random() - .5) * m;
+    });
+  }
+
+  /* ---------- sound ---------- */
+  let actx = null;
+  function ac() {
+    if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
+    if (actx.state === 'suspended') actx.resume();
+    return actx;
+  }
+  function blip(f, d, type, vol, delay) {
+    if (!soundOn) return;
+    try {
+      const a = ac(), t = a.currentTime + (delay || 0);
+      const o = a.createOscillator(), g = a.createGain();
+      o.type = type || 'sine'; o.frequency.value = f;
+      g.gain.setValueAtTime(vol || .12, t);
+      g.gain.exponentialRampToValueAtTime(.0001, t + d);
+      o.connect(g).connect(a.destination);
+      o.start(t); o.stop(t + d + .02);
+    } catch (e) { /* audio unavailable */ }
+  }
+  function noiseHit(d, vol, delay) {
+    if (!soundOn) return;
+    try {
+      const a = ac(), t = a.currentTime + (delay || 0);
+      const len = Math.max(1, (a.sampleRate * d) | 0);
+      const buf = a.createBuffer(1, len, a.sampleRate);
+      const ch = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) ch[i] = (Math.random() * 2 - 1) * (1 - i / len);
+      const src = a.createBufferSource(); src.buffer = buf;
+      const g = a.createGain(); g.gain.value = vol || .2;
+      const f = a.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 900;
+      src.connect(f).connect(g).connect(a.destination);
+      src.start(t);
+    } catch (e) { /* audio unavailable */ }
+  }
+  const SFX = {
+    select: () => blip(540, .05, 'sine', .07),
+    move: () => { blip(170, .09, 'triangle', .16); noiseHit(.05, .08); },
+    capture: () => { blip(92, .16, 'triangle', .26); noiseHit(.13, .22); },
+    castle: () => { blip(170, .08, 'triangle', .14); blip(150, .08, 'triangle', .14, .09); noiseHit(.05, .07, .09); },
+    check: () => { blip(880, .09, 'sine', .1); blip(660, .1, 'sine', .1, .11); },
+    promote: () => { blip(523, .1, 'sine', .1); blip(659, .1, 'sine', .1, .09); blip(784, .16, 'sine', .12, .18); },
+    win: () => { [392, 494, 587, 784].forEach((f, i) => blip(f, .22, 'triangle', .14, i * .14)); noiseHit(.4, .06, .55); },
+    draw: () => { blip(196, .3, 'sine', .12); blip(155, .4, 'sine', .1, .15); },
+    ui: () => blip(300, .05, 'sine', .06)
+  };
+
+  /* ---------- HUD ---------- */
+  const turnChip = $('turnChip'), turnText = $('turnText'), turnDot = $('turnDot'), checkBadge = $('checkBadge');
+  const trayW = $('trayW'), trayO = $('trayO'), moveListEl = $('moveList');
+  const banner = $('banner'), bannerText = $('bannerText'), hintEl = $('hint');
+  const nameOf = c => (c === W ? 'Team White' : 'Team Orange');
+
+  function setBanner(txt, isErr) {
+    if (!txt) { banner.classList.remove('on'); return; }
+    bannerText.textContent = txt;
+    banner.classList.toggle('err', !!isErr);
+    banner.classList.add('on');
+  }
+
+  function updateHUD() {
+    if (gameOver && statusInfo) {
+      turnText.textContent = statusInfo.winner ? nameOf(statusInfo.winner) + ' wins' : 'Draw';
+      checkBadge.classList.remove('on');
+      turnChip.classList.toggle('orange', statusInfo.winner === O);
+    } else {
+      const online = mode !== 'local' && net.connected;
+      turnText.textContent = online
+        ? (turn === net.myColor ? 'Your move — ' + nameOf(turn) : 'Opponent thinking…')
+        : nameOf(turn) + ' to move';
+      checkBadge.classList.toggle('on', !!(statusInfo && statusInfo.check));
+      turnChip.classList.toggle('orange', turn === O);
+    }
+    turnDot.style.background = turn === O ? 'var(--ads-orange-500)' : '#f3e9d7';
+    trayW.innerHTML = captured.w.map(t => '<span class="o">' + GLYPH[t] + '</span>').join('');
+    trayO.innerHTML = captured.o.map(t => '<span class="w">' + GLYPH[t] + '</span>').join('');
+    const rows = [];
+    for (let i = 0; i < plies.length; i += 2) {
+      rows.push('<b>' + (i / 2 + 1) + '.</b> ' + plies[i].san + (plies[i + 1] ? '  ' + plies[i + 1].san : ''));
+    }
+    moveListEl.innerHTML = rows.slice(-40).join('<br>');
+    moveListEl.scrollTop = moveListEl.scrollHeight;
+    $('btnUndo').classList.toggle('ads-btn--disabled', mode !== 'local' || !history.length || !!pendingPromo || animLock > 0);
+  }
+
+  /* ---------- picking / input ---------- */
+  const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+  const pointers = new Map();
+  let downInfo = null, pinchDist = 0, pinchBase = 0;
+
+  const dom = renderer.domElement;
+  dom.style.touchAction = 'none';
+  dom.addEventListener('pointerdown', e => {
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.size === 2) {
+      const p = [...pointers.values()];
+      pinchBase = cam.rt;
+      pinchDist = Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y);
+      downInfo = null;
+    } else {
+      downInfo = { x: e.clientX, y: e.clientY, t: performance.now(), moved: 0 };
+    }
+    try { dom.setPointerCapture(e.pointerId); } catch (er) { /* ignore */ }
+  });
+  dom.addEventListener('pointermove', e => {
+    if (pointers.has(e.pointerId)) {
+      const prev = pointers.get(e.pointerId);
+      const dx = e.clientX - prev.x, dy = e.clientY - prev.y;
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pointers.size === 2) {
+        const p = [...pointers.values()];
+        const d = Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y);
+        if (pinchDist) cam.rt = THREE.MathUtils.clamp(pinchBase * pinchDist / Math.max(40, d), 6.5, 26);
+        pinchDist = d;
+      } else if (downInfo) {
+        downInfo.moved += Math.abs(dx) + Math.abs(dy);
+        cam.tt -= dx * .0052;
+        cam.pt = THREE.MathUtils.clamp(cam.pt - dy * .0042, .25, 1.42);
+      }
+    } else {
+      hoverPick(e);
+    }
+  });
+  dom.addEventListener('pointerup', e => {
+    const wasClick = downInfo && downInfo.moved < 7 && performance.now() - downInfo.t < 500;
+    pointers.delete(e.pointerId);
+    if (pointers.size < 2) pinchDist = 0;
+    if (wasClick && pointers.size === 0) clickPick(e);
+    downInfo = null;
+  });
+  dom.addEventListener('wheel', e => {
+    e.preventDefault();
+    cam.rt = THREE.MathUtils.clamp(cam.rt * (1 + e.deltaY * .0011), 6.5, 26);
+  }, { passive: false });
+
+  function castAt(e) {
+    const rect = dom.getBoundingClientRect();
+    ndc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    ndc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    ray.setFromCamera(ndc, camera);
+    const hits = ray.intersectObjects([pieceGroup, sqGroup], true);
+    for (const h of hits) {
+      let o = h.object;
+      while (o) {
+        if (o.userData && o.userData.sq) return o.userData.sq;
+        if (o.userData && o.userData.sqRef) return o.userData.sqRef;
+        o = o.parent;
+      }
+    }
+    return null;
+  }
+  function hoverPick(e) {
+    if (animLock || gameOver || pendingPromo) { hoverDisc.visible = false; dom.style.cursor = 'default'; return; }
+    const s = castAt(e);
+    let ok = false;
+    if (s) {
+      const p = board[s.r][s.c];
+      const myTurn = mode === 'local' || turn === net.myColor;
+      if (p && p.c === turn && myTurn) ok = true;
+      if (sel && selMoves.some(m => m.r === s.r && m.c === s.c)) ok = true;
+      if (ok) hoverDisc.position.set(sqX(s.c), .011, sqZ(s.r));
+    }
+    hoverDisc.visible = ok;
+    dom.style.cursor = ok ? 'pointer' : 'default';
+  }
+  function clickPick(e) {
+    if (pendingPromo || animLock || gameOver) return;
+    const s = castAt(e);
+    if (!s) { clearMarkers(); return; }
+    const myTurn = mode === 'local' || turn === net.myColor;
+    if (sel && selMoves.some(m => m.r === s.r && m.c === s.c)) { attemptMove(sel, s); return; }
+    const p = board[s.r][s.c];
+    if (p && p.c === turn && myTurn) {
+      showMoves(s.r, s.c, legalMoves(board, s.r, s.c, ep));
+      if (dots.length) SFX.select();
+    } else clearMarkers();
+  }
+
+  /* ---------- moving ---------- */
+  function attemptMove(from, to) {
+    const mv = selMoves.find(m => m.r === to.r && m.c === to.c);
+    if (!mv) return;
+    const p = board[from.r][from.c];
+    if (p.t === 'P' && to.r === (p.c === W ? 0 : 7)) {
+      pendingPromo = { from, to, mv };
+      clearMarkers();
+      showPromo(p.c);
+      updateHUD();
+      return;
+    }
+    executeMove(from, to, mv, false, null);
+  }
+
+  function showPromo(team) {
+    const color = team === O ? 'var(--ads-orange-500)' : '#f3e9d7';
+    document.querySelectorAll('.promoBtn').forEach(b => { b.style.color = color; });
+    $('promo').classList.remove('hidden');
+  }
+  document.querySelectorAll('.promoBtn').forEach(b => b.addEventListener('click', () => {
+    if (!pendingPromo) return;
+    const pp = pendingPromo;
+    pendingPromo = null;
+    $('promo').classList.add('hidden');
+    SFX.promote();
+    executeMove(pp.from, pp.to, pp.mv, false, b.dataset.promo);
+  }));
+
+  function executeMove(from, to, mv, fromNet, promoLetter, done) {
+    clearMarkers();
+    history.push(snap());
+
+    const mover = board[from.r][from.c];
+    const isEp = mover.t === 'P' && from.c !== to.c && !board[to.r][to.c];
+    const capSq = isEp ? { r: from.r, c: to.c } : (board[to.r][to.c] ? { r: to.r, c: to.c } : null);
+    const san = sanFor(board, from, to, { castle: mv.castle, promo: mv.promo ? (promoLetter || mv.promo) : null });
+    const res = applyMove(board, from, to, { castle: mv.castle, promo: promoLetter });
+    const epNew = res.epNew;
+
+    animLock++;
+    const mesh = pieceMeshes[from.r][from.c];
+    pieceMeshes[from.r][from.c] = null;
+    pieceMeshes[to.r][to.c] = mesh;
+    if (mesh) mesh.userData.sqRef = { r: to.r, c: to.c };
+
+    let rookMesh = null;
+    if (mv.castle) {
+      const rf = mv.castle === 'k' ? 7 : 0, rt = mv.castle === 'k' ? 5 : 2;
+      rookMesh = pieceMeshes[from.r][rf];
+      pieceMeshes[from.r][rf] = null; pieceMeshes[from.r][rt] = rookMesh;
+      if (rookMesh) rookMesh.userData.sqRef = { r: from.r, c: rt };
+    }
+
+    const p0 = new THREE.Vector3(sqX(from.c), 0, sqZ(from.r));
+    const p1 = new THREE.Vector3(sqX(to.c), 0, sqZ(to.r));
+    const arc = mover.t === 'N' ? .4 : .1;
+
+    const finish = () => {
+      animLock--;
+      turn = opp(turn);
+      ep = epNew;
+      pliesPlayed++;
+      if (res.captured) captured[res.captured.c === O ? 'w' : 'o'].push(res.captured.t);
+      plies.push({ c: opp(turn), san });
+      skipFast = false;
+
+      if (promoLetter) {
+        const pm = pieceMeshes[to.r][to.c];
+        if (pm) {
+          pieceGroup.remove(pm);
+          const g = buildPiece(promoLetter, mover.c);
+          g.position.set(sqX(to.c), 0, sqZ(to.r));
+          g.userData.sqRef = { r: to.r, c: to.c };
+          pieceMeshes[to.r][to.c] = g;
+          pieceGroup.add(g);
+        }
+      }
+
+      lastA.position.set(sqX(from.c), .012, sqZ(from.r));
+      lastB.position.set(sqX(to.c), .012, sqZ(to.r));
+      lastA.visible = lastB.visible = true;
+      hintEl.style.opacity = '0';
+
+      statusInfo = gameStatus(board, turn, ep);
+      const sanLast = plies[plies.length - 1];
+      if (statusInfo.over && statusInfo.how === 'checkmate') sanLast.san += '#';
+      else if (statusInfo.check) sanLast.san += '+';
+
+      if (mv.castle) SFX.castle();
+      else if (res.captured) SFX.capture();
+      else SFX.move();
+
+      if (statusInfo.over) { gameOver = true; finale(); }
+      else if (statusInfo.check) { SFX.check(); showCheck(); }
+
+      updateHUD();
+
+      if (visualQueue.length) {
+        const q = visualQueue.shift();
+        setTimeout(() => executeMove(q.f, q.t, q.mv, true, q.p), 60);
+      } else if (!fromNet && mode !== 'local' && net.connected && net.conn) {
+        net.conn.send({ t: 'm', f: [from.r, from.c], to: [to.r, to.c], p: promoLetter || null });
+      }
+      if (done) done();
+    };
+
+    const removeCaptured = () => {
+      if (!capSq || !res.captured) return;
+      const cm = pieceMeshes[capSq.r][capSq.c];
+      pieceMeshes[capSq.r][capSq.c] = null;
+      if (!cm) return;
+      burst(sqX(capSq.c), .45, sqZ(capSq.r), res.captured.c === O ? '#f8860b' : '#f8e8c8', 20, 2.2, 2.4);
+      burst(sqX(capSq.c), .35, sqZ(capSq.r), '#ffffff', 10, 1.4, 1.8);
+      shake(.05);
+      tween(240, k => {
+        cm.rotation.z = (capSq.c % 2 ? 1 : -1) * 1.35 * k;
+        cm.position.y = -.05 * k;
+      }, () => tween(280, k => { cm.scale.setScalar(1 - k); }, () => pieceGroup.remove(cm)));
+    };
+    const slideRook = () => {
+      if (!rookMesh) return;
+      const s = rookMesh.position.clone();
+      const tx = sqX(mv.castle === 'k' ? 5 : 2), tz = sqZ(from.r);
+      tween(300, k => {
+        rookMesh.position.x = s.x + (tx - s.x) * k;
+        rookMesh.position.z = s.z + (tz - s.z) * k;
+      });
+    };
+
+    const cinematic = !!capSq && !!res.captured && cineOn;
+    if (cinematic) {
+      $('skipBtn').classList.add('on');
+      const dir = new THREE.Vector3(p1.x - p0.x, 0, p1.z - p0.z).normalize();
+      const back = p0.clone().addScaledVector(dir, -.14);
+      tween(140, k => { mesh.position.copy(p0).lerp(back, k); mesh.position.y = .06 * k; }, () => {
+        tween(300, k => {
+          mesh.position.lerpVectors(back, p1, k);
+          mesh.position.y = Math.sin(k * Math.PI) * .42;
+        }, () => {
+          removeCaptured();
+          slideRook();
+          tween(180, k => { mesh.position.y = (1 - k) * .2; }, () => {
+            mesh.position.copy(p1); mesh.position.y = 0;
+            $('skipBtn').classList.remove('on');
+            finish();
+          });
+        });
+      });
+    } else {
+      tween(280, k => {
+        mesh.position.lerpVectors(p0, p1, k);
+        mesh.position.y = Math.sin(k * Math.PI) * arc;
+      }, () => {
+        mesh.position.copy(p1); mesh.position.y = 0;
+        removeCaptured();
+        slideRook();
+        finish();
+      });
+    }
+  }
+
+  /* ---------- check / finale ---------- */
+  function showCheck() {
+    const k = findKing(board, turn);
+    if (!k) return;
+    checkRing.position.set(sqX(k.c), .05, sqZ(k.r));
+    checkRing.visible = true;
+  }
+
+  function finale() {
+    if (!statusInfo) return;
+    const showNow = () => showOver();
+    if (!statusInfo.winner) { SFX.draw(); tween(1, null, showNow, 700); return; }
+    SFX.win();
+    if (!cineOn) { tween(1, null, showNow, 900); return; }
+    cineActive = true;
+    $('skipBtn').classList.add('on');
+    lightTarget.hemi = .1; lightTarget.key = .14; lightTarget.lamp = 1.9; lightTarget.spot = .25;
+    const loser = opp(statusInfo.winner);
+    const k = findKing(board, loser);
+    if (k) {
+      mateSpot.target.position.set(sqX(k.c), 0, sqZ(k.r));
+      tween(900, t => { mateSpot.intensity = t * 3.2; });
+      const km = pieceMeshes[k.r][k.c];
+      if (km) {
+        const fall = loser === O ? 1.35 : -1.35;
+        tween(1500, t => { km.rotation.x = fall * t; km.position.y = -t * .1; }, null, 500);
+      }
+    }
+    soldSign.visible = true;
+    tween(1100, t => { soldSign.position.y = 7 - t * 4.4; soldSign.material.opacity = t; }, null, 1200);
+    tween(1, null, () => {
+      if (!cineActive) return;
+      const wCol = statusInfo.winner === O ? '#f8860b' : '#f3e9d7';
+      burst(0, 1.5, 0, wCol, 60, 5, 4.5);
+      burst(0, 2, 0, '#d9a441', 40, 5, 4.5);
+      shake(.12);
+    }, 2200);
+    tween(1, null, () => {
+      if (!cineActive) return;
+      cineActive = false;
+      $('skipBtn').classList.remove('on');
+      showNow();
+    }, 3800);
+  }
+
+  function showOver() {
+    cineActive = false;
+    $('skipBtn').classList.remove('on');
+    const t = $('overTitle'), s = $('overSub');
+    if (statusInfo.winner) {
+      t.textContent = nameOf(statusInfo.winner) + ' wins!';
+      t.style.color = statusInfo.winner === O ? 'var(--ads-orange-500)' : '#f3e9d7';
+      s.textContent = statusInfo.how === 'checkmate' ? 'by checkmate — the lights dim, the recliner reclines, the sign drops.' : 'game over';
+    } else {
+      t.textContent = 'Draw';
+      t.style.color = 'var(--ads-neutral-100)';
+      s.textContent = statusInfo.how === 'stalemate' ? 'stalemate — no legal moves' : 'insufficient material';
+    }
+    $('over').classList.remove('hidden');
+  }
+
+  $('skipBtn').addEventListener('click', () => {
+    skipAll();
+    if (cineActive) showOver();
+    $('skipBtn').classList.remove('on');
+  });
+
+  /* ---------- network (PeerJS, remote PCs) ---------- */
+  const ICE = { iceServers: [{ urls: ['stun:stun.l.google.com:19302'] }] };
+  const CODE_ALPHA = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const genCode = () => Array.from({ length: 6 }, () => CODE_ALPHA[(Math.random() * CODE_ALPHA.length) | 0]).join('');
+
+  function beginOnline(myColor) {
+    mode = myColor === 'w' ? 'host' : 'join';
+    net.myColor = myColor;
+    net.connected = true;
+    resetGame();
+    $('menu').classList.add('hidden');
+    cam.tt = myColor === O ? Math.PI : 0;
+    cam.theta = cam.tt;
+    setBanner('Connected — you play ' + nameOf(myColor) + (myColor === W ? ' (you move first)' : ''));
+    setTimeout(() => { if (!gameOver) setBanner(null); }, 4000);
+  }
+
+  function wireConn(c) {
+    net.conn = c;
+    c.on('data', d => {
+      if (!d || typeof d !== 'object') return;
+      if (d.t === 'hi') { net.connected = true; c.send({ t: 'go' }); beginOnline(W); return; }
+      if (d.t === 'go') { if (!net.connected) beginOnline(O); return; }
+      if (d.t === 'm') {
+        const f = { r: d.f[0], c: d.f[1] }, to = { r: d.to[0], c: d.to[1] };
+        const legal = legalMoves(board, f.r, f.c, ep).find(x => x.r === to.r && x.c === to.c);
+        if (!legal) { c.send({ t: 'x' }); return; }
+        if (animLock || pendingPromo) visualQueue.push({ f, t: to, mv: legal, p: d.p });
+        else executeMove(f, to, legal, true, d.p);
+        return;
+      }
+      if (d.t === 'r') { resetGame(); setBanner('Opponent started a new game'); setTimeout(() => setBanner(null), 2500); return; }
+      if (d.t === 'x') { setBanner('Move rejected — game out of sync', true); return; }
+      if (d.t === 'bye') connClosed('Opponent left the game');
+    });
+    c.on('close', () => { if (net.conn === c) connClosed('Opponent disconnected'); });
+    c.on('error', () => { if (net.conn === c) connClosed('Connection problem'); });
+  }
+
+  function connClosed(msg) {
+    if (!net.connected) return;
+    net.connected = false;
+    setBanner(msg + ' — use Menu to start over', true);
+    if (net.conn) { try { net.conn.close(); } catch (e) { /* ignore */ } net.conn = null; }
+  }
+
+  function hostOnline() {
+    showMenu('host');
+    setHostStatus('Contacting game server…');
+    const code = genCode();
+    net.code = code;
+    const peer = new Peer('ashcw2-' + code, { config: ICE });
+    net.peer = peer;
+    peer.on('open', () => {
+      $('codeDisplay').textContent = code;
+      setHostStatus('Waiting for your opponent… share the code above.');
+    });
+    peer.on('connection', c => {
+      if (net.conn) { try { c.close(); } catch (e) { /* ignore */ } return; }
+      wireConn(c);
+    });
+    peer.on('error', e => {
+      if (e.type === 'unavailable-id') { try { peer.destroy(); } catch (er) { /* ignore */ } hostOnline(); return; }
+      setHostStatus('Could not reach the game server (' + e.type + '). Check your internet and try again.', true);
+    });
+  }
+
+  function joinOnline() {
+    const code = $('joinInput').value.trim().toUpperCase();
+    if (code.length !== 6) { setJoinStatus('Enter the 6-character code.', true); return; }
+    setJoinStatus('Connecting…');
+    const peer = new Peer({ config: ICE });
+    net.peer = peer;
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      setJoinStatus('Could not connect. Check the code and both players’ internet.', true);
+      try { peer.destroy(); } catch (e) { /* ignore */ }
+    }, 12000);
+    peer.on('open', () => {
+      const c = peer.connect('ashcw2-' + code, { reliable: true });
+      c.on('open', () => { settled = true; clearTimeout(timer); wireConn(c); c.send({ t: 'hi' }); });
+      c.on('error', () => {
+        if (settled) return;
+        settled = true; clearTimeout(timer);
+        setJoinStatus('Connection failed.', true);
+      });
+    });
+    peer.on('error', e => {
+      if (settled) return;
+      settled = true; clearTimeout(timer);
+      setJoinStatus(e.type === 'peer-unavailable' ? 'No game found with that code.' : 'Could not reach the game server (' + e.type + ').', true);
+    });
+  }
+
+  function setHostStatus(t, err) {
+    $('hostStatus').innerHTML = err ? '<span style="color:var(--ads-error)">' + t + '</span>' : '<span class="pulse">' + t + '</span>';
+  }
+  function setJoinStatus(t, err) {
+    $('joinStatus').innerHTML = err ? '<span style="color:var(--ads-error)">' + t + '</span>' : t;
+  }
+
+  /* ---------- menu ---------- */
+  function showMenu(section) {
+    $('menu').classList.remove('hidden');
+    $('menuHome').style.display = section === 'home' ? '' : 'none';
+    $('menuHost').style.display = section === 'host' ? '' : 'none';
+    $('menuJoin').style.display = section === 'join' ? '' : 'none';
+  }
+  $('mLocal').addEventListener('click', () => { SFX.ui(); mode = 'local'; net.myColor = null; resetGame(); $('menu').classList.add('hidden'); });
+  $('mHost').addEventListener('click', () => { SFX.ui(); hostOnline(); });
+  $('mJoin').addEventListener('click', () => { SFX.ui(); showMenu('join'); setTimeout(() => $('joinInput').focus(), 60); });
+  document.querySelectorAll('[data-menu]').forEach(b => b.addEventListener('click', () => {
+    SFX.ui();
+    if (net.peer) { try { net.peer.destroy(); } catch (e) { /* ignore */ } net.peer = null; }
+    showMenu('home');
+  }));
+  $('copyCode').addEventListener('click', () => {
+    const done = () => setHostStatus('Copied! Send it to your opponent.');
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(net.code || '').then(done, done);
+    else done();
+  });
+  $('joinGo').addEventListener('click', () => { SFX.ui(); joinOnline(); });
+  $('joinInput').addEventListener('keydown', e => { if (e.key === 'Enter') joinOnline(); });
+
+  /* ---------- buttons ---------- */
+  function resetGame() {
+    resetGameState();
+    clearMarkers();
+    syncAllVisuals();
+    tweens.length = 0;
+    visualQueue.length = 0;
+    animLock = 0; skipFast = false; cineActive = false;
+    lastA.visible = lastB.visible = false; checkRing.visible = false;
+    soldSign.visible = false; soldSign.material.opacity = 0; soldSign.position.y = 7;
+    mateSpot.intensity = 0;
+    lightTarget.hemi = .55; lightTarget.key = 1.05; lightTarget.lamp = .4; lightTarget.spot = .5;
+    $('over').classList.add('hidden');
+    $('promo').classList.add('hidden');
+    $('skipBtn').classList.remove('on');
+    setBanner(null);
+    statusInfo = gameStatus(board, turn, ep);
+    if (mode === 'local') cam.tt = 0;
+    updateHUD();
+  }
+
+  $('btnNew').addEventListener('click', () => {
+    if (cineActive || animLock) skipAll();
+    SFX.ui();
+    if (mode !== 'local' && net.connected && net.conn) net.conn.send({ t: 'r' });
+    resetGame();
+  });
+  $('btnMenu').addEventListener('click', () => {
+    SFX.ui();
+    if (net.conn) { try { net.conn.send({ t: 'bye' }); net.conn.close(); } catch (e) { /* ignore */ } }
+    if (net.peer) { try { net.peer.destroy(); } catch (e) { /* ignore */ } }
+    net = { peer: null, conn: null, myColor: null, connected: false, code: null };
+    mode = 'local';
+    resetGame();
+    showMenu('home');
+  });
+  $('btnUndo').addEventListener('click', () => {
+    if (mode !== 'local' || !history.length || pendingPromo || animLock) return;
+    SFX.ui();
+    const s = history.pop();
+    board = s.board; turn = s.turn; ep = s.ep; captured = s.captured; plies = s.plies; pliesPlayed = s.pliesPlayed;
+    gameOver = false;
+    syncAllVisuals();
+    checkRing.visible = false; lastA.visible = lastB.visible = false;
+    $('over').classList.add('hidden');
+    clearMarkers();
+    statusInfo = gameStatus(board, turn, ep);
+    if (statusInfo.check) showCheck();
+    updateHUD();
+  });
+  $('btnFlip').addEventListener('click', () => { SFX.ui(); cam.tt += Math.PI; });
+  $('btnSound').addEventListener('click', e => {
+    soundOn = !soundOn;
+    e.currentTarget.textContent = soundOn ? '🔊' : '🔇';
+    e.currentTarget.setAttribute('aria-pressed', String(soundOn));
+    if (soundOn) SFX.ui();
+  });
+  $('btnCine').addEventListener('click', e => {
+    cineOn = !cineOn;
+    e.currentTarget.setAttribute('aria-pressed', String(cineOn));
+    e.currentTarget.style.opacity = cineOn ? '1' : '.5';
+    SFX.ui();
+  });
+  $('overNew').addEventListener('click', () => { SFX.ui(); $('over').classList.add('hidden'); resetGame(); });
+  $('overMenu').addEventListener('click', () => { $('over').classList.add('hidden'); $('btnMenu').click(); });
+
+  /* ---------- living-board lighting ---------- */
+  function stepLights(dt, t) {
+    const prog = Math.min(1, pliesPlayed / 44);
+    if (!cineActive) {
+      lightTarget.hemi = .55 - .33 * prog;
+      lightTarget.key = 1.05 - .45 * prog;
+      lightTarget.lamp = .4 + 1.15 * prog;
+      lightTarget.glow = .55 + .5 * prog;
+      lightTarget.spot = .5 + .35 * prog;
+    }
+    const L = lightLive, T = lightTarget, k = Math.min(1, dt * 2.2);
+    L.hemi += (T.hemi - L.hemi) * k;
+    L.key += (T.key - L.key) * k;
+    L.lamp += (T.lamp - L.lamp) * k;
+    L.glow += ((T.glow || .55) - L.glow) * k;
+    L.spot += (T.spot - L.spot) * k;
+    hemi.intensity = L.hemi;
+    key.intensity = L.key;
+    spot.intensity = L.spot;
+    bgNow.copy(bgA).lerp(bgB, prog * .85 + (cineActive ? .15 : 0));
+    glowPlane.material.opacity = .1 + .09 * L.glow * (1 + .25 * Math.sin(t * 1.4));
+    lampLights.forEach((pl, i) => {
+      const flick = prog > .2 ? .9 + .1 * Math.sin(t * 9 + i * 2.4) * Math.sin(t * 3.1 + i) : 1;
+      pl.intensity = L.lamp * flick;
+    });
+  }
+
+  /* ---------- main loop ---------- */
+  let lastT = performance.now();
+  function loop() {
+    requestAnimationFrame(loop);
+    const now = performance.now();
+    const dt = Math.min(.05, (now - lastT) / 1000);
+    lastT = now;
+
+    stepParts(dt);
+    stepLights(dt, now / 1000);
+
+    const pos = dustGeo.attributes.position;
+    for (let i = 0; i < dustN; i++) {
+      let y = pos.getY(i) + dt * .22;
+      if (y > 6.2) y = .1;
+      pos.setY(i, y);
+      pos.setX(i, pos.getX(i) + Math.sin(now / 2400 + dustSeed[i]) * .0016);
+    }
+    pos.needsUpdate = true;
+
+    if (checkRing.visible) checkRing.scale.setScalar(1 + .1 * Math.sin(now / 160));
+    if (selRing.visible) selRing.rotation.z += .012;
+
+    // camera from spherical coords, then tweens (screen shake jitters on top), then aim
+    cam.theta += (cam.tt - cam.theta) * .12;
+    cam.phi += (cam.pt - cam.phi) * .12;
+    cam.r += (cam.rt - cam.r) * .12;
+    const sp = Math.sin(cam.phi);
+    camera.position.set(Math.sin(cam.theta) * sp * cam.r, Math.cos(cam.phi) * cam.r, Math.cos(cam.theta) * sp * cam.r);
+
+    stepTweens(now);
+    camera.lookAt(0, -.2, 0);
+    renderer.render(scene, camera);
+  }
+
+  window.addEventListener('resize', () => {
+    camera.aspect = innerWidth / innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(innerWidth, innerHeight);
+  });
+  window.addEventListener('beforeunload', () => { if (net.conn) { try { net.conn.close(); } catch (e) { /* ignore */ } } });
+
+  /* ---------- demo (screenshot verification) ---------- */
+  function demo() {
+    mode = 'local';
+    resetGame();
+    $('menu').classList.add('hidden');
+    const seq = [
+      [[6, 4], [4, 4]], [[1, 4], [3, 4]],   // e4 e5
+      [[7, 5], [4, 2]], [[0, 1], [2, 5]],   // Bc4 Nc6
+      [[7, 3], [3, 7]], [[0, 6], [2, 5]],   // Qh5 Nf6
+      [[3, 7], [1, 5]]                      // Qxf7#
+    ];
+    let i = 0;
+    const stepNext = () => {
+      if (i >= seq.length) return;
+      const f = seq[i][0], t = seq[i][1]; i++;
+      const mv = legalMoves(board, f[0], f[1], ep).find(x => x.r === t[0] && x.c === t[1]);
+      if (mv) executeMove({ r: f[0], c: f[1] }, { r: t[0], c: t[1] }, mv, false, null, () => tween(1, null, stepNext, 350));
+      else tween(1, null, stepNext, 50);
+    };
+    tween(1, null, stepNext, 600);
+  }
+
+  /* ---------- staged SOLD finale (visual verification: open with #sold) ---------- */
+  function soldStaging() {
+    mode = 'local';
+    board = initialBoard();
+    applyMove(board, { r: 6, c: 5 }, { r: 5, c: 5 });   // f3
+    applyMove(board, { r: 1, c: 4 }, { r: 3, c: 4 });   // e5
+    applyMove(board, { r: 6, c: 6 }, { r: 4, c: 6 });   // g4
+    applyMove(board, { r: 0, c: 3 }, { r: 4, c: 7 });   // Qh4#
+    turn = W; ep = null; pliesPlayed = 4; history = [];
+    plies = [{ c: W, san: 'f3' }, { c: O, san: 'e5' }, { c: W, san: 'g4' }, { c: O, san: 'Qh4#' }];
+    captured = { w: ['P'], o: [] };
+    gameOver = true;
+    statusInfo = { over: true, check: true, how: 'checkmate', winner: W };
+    syncAllVisuals();
+    lightLive.hemi = .1; lightLive.key = .14; lightLive.lamp = 1.9; lightLive.spot = .25; lightLive.glow = 1.2;
+    Object.assign(lightTarget, lightLive);
+    cineActive = true;
+    const k = findKing(board, O);
+    const km = pieceMeshes[k.r][k.c];
+    if (km) { km.rotation.x = 1.35; km.position.y = -.1; }
+    mateSpot.target.position.set(sqX(k.c), 0, sqZ(k.r));
+    mateSpot.intensity = 3.2;
+    soldSign.visible = true; soldSign.material.opacity = 1; soldSign.position.y = 2.6;
+    burst(0, 1.5, 0, '#f3e9d7', 60, 5, 4.5);
+    burst(0, 2, 0, '#d9a441', 40, 5, 4.5);
+    $('menu').classList.add('hidden');
+    updateHUD();
+  }
+
+  /* ---------- boot ---------- */
+  resetGameState();
+  syncAllVisuals();
+  statusInfo = gameStatus(board, turn, ep);
+  updateHUD();
+  if (location.hash.indexOf('sold') >= 0) soldStaging();
+  else if (DEMO) { soundOn = false; demo(); }
+  loop();
+})();
+}
